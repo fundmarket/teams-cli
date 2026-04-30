@@ -1,0 +1,152 @@
+use crate::output::print_json;
+use anyhow::Context;
+use anyhow::Result;
+use anyhow::bail;
+use clap::Args;
+use clap::Subcommand;
+use pulldown_cmark::Options;
+use pulldown_cmark::Parser;
+use pulldown_cmark::html;
+use teams_api::Message;
+use teams_api::TeamsClient;
+
+#[derive(Debug, Subcommand)]
+pub enum MessageCommand {
+    /// List messages in a channel or chat
+    List(ListArgs),
+    /// Send a message to a channel or chat
+    Send(SendArgs),
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("target").required(true).args(["channel", "chat"]))]
+pub struct ListArgs {
+    /// Channel target as `<team-id>:<channel-id>`
+    #[arg(long, value_name = "TEAM_ID:CHANNEL_ID")]
+    pub channel: Option<String>,
+    /// Chat target as `<chat-id>`
+    #[arg(long, value_name = "CHAT_ID")]
+    pub chat: Option<String>,
+    /// Maximum number of messages per page (Graph $top)
+    #[arg(long)]
+    pub top: Option<u32>,
+    /// Follow @odata.nextLink and return all pages concatenated
+    #[arg(long, default_value_t = false)]
+    pub all: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(group = clap::ArgGroup::new("target").required(true).args(["channel", "chat"]))]
+#[command(group = clap::ArgGroup::new("source").required(true).args(["text", "stdin"]))]
+#[command(group = clap::ArgGroup::new("format").args(["html", "markdown"]))]
+pub struct SendArgs {
+    /// Channel target as `<team-id>:<channel-id>`
+    #[arg(long, value_name = "TEAM_ID:CHANNEL_ID")]
+    pub channel: Option<String>,
+    /// Chat target as `<chat-id>`
+    #[arg(long, value_name = "CHAT_ID")]
+    pub chat: Option<String>,
+    /// Message body as a literal string
+    #[arg(long)]
+    pub text: Option<String>,
+    /// Read message body from stdin
+    #[arg(long, default_value_t = false)]
+    pub stdin: bool,
+    /// Treat the body as HTML instead of plain text
+    #[arg(long, default_value_t = false)]
+    pub html: bool,
+    /// Render the body as Markdown and send as HTML
+    #[arg(long, default_value_t = false)]
+    pub markdown: bool,
+}
+
+pub async fn run(command: &MessageCommand, client: &TeamsClient) -> Result<()> {
+    match command {
+        MessageCommand::List(args) => list(args, client).await,
+        MessageCommand::Send(args) => send(args, client).await,
+    }
+}
+
+async fn send(args: &SendArgs, client: &TeamsClient) -> Result<()> {
+    let raw = match (&args.text, args.stdin) {
+        (Some(t), false) => t.clone(),
+        (None, true) => {
+            let mut buf = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
+                .context("failed to read message body from stdin")?;
+            buf
+        }
+        _ => bail!("internal: clap should have required exactly one of --text/--stdin"),
+    };
+    let (content, content_type) = if args.markdown {
+        (markdown_to_html(&raw), "html")
+    } else if args.html {
+        (raw, "html")
+    } else {
+        (raw, "text")
+    };
+
+    let message = if let Some(spec) = &args.channel {
+        let (team_id, channel_id) = parse_channel_spec(spec)?;
+        client
+            .send_channel_message(team_id, channel_id, &content, content_type)
+            .await?
+    } else if let Some(chat_id) = &args.chat {
+        client
+            .send_chat_message(chat_id, &content, content_type)
+            .await?
+    } else {
+        bail!("internal: clap should have required --channel or --chat");
+    };
+
+    print_json(&message)?;
+    Ok(())
+}
+
+async fn list(args: &ListArgs, client: &TeamsClient) -> Result<()> {
+    let mut page = if let Some(spec) = &args.channel {
+        let (team_id, channel_id) = parse_channel_spec(spec)?;
+        client
+            .channel_messages(team_id, channel_id, args.top)
+            .await?
+    } else if let Some(chat_id) = &args.chat {
+        client.chat_messages(chat_id, args.top).await?
+    } else {
+        bail!("internal: clap should have required --channel or --chat");
+    };
+
+    if !args.all {
+        print_json(&page.value)?;
+        return Ok(());
+    }
+
+    let mut all: Vec<Message> = Vec::new();
+    all.append(&mut page.value);
+    while let Some(next) = page.next_link {
+        page = client.next_page(&next).await?;
+        all.append(&mut page.value);
+    }
+    print_json(&all)?;
+    Ok(())
+}
+
+fn markdown_to_html(input: &str) -> String {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    let parser = Parser::new_ext(input, options);
+    let mut buf = String::new();
+    html::push_html(&mut buf, parser);
+    buf
+}
+
+fn parse_channel_spec(spec: &str) -> Result<(&str, &str)> {
+    let (team, channel) = spec
+        .split_once(':')
+        .context("--channel must be `<team-id>:<channel-id>`")?;
+    if team.is_empty() || channel.is_empty() {
+        bail!("--channel must be `<team-id>:<channel-id>` with non-empty IDs");
+    }
+    Ok((team, channel))
+}

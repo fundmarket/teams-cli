@@ -1,0 +1,27 @@
+[package]
+name                   = "teams-cli"
+version                = "0.1.0"
+publish                = true
+edition.workspace      = true
+license.workspace      = true
+authors.workspace      = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "teams"
+path = "src/main.rs"
+
+[dependencies]
+anyhow     = { workspace = true }
+clap       = { workspace = true }
+dirs       = { workspace = true }
+pulldown-cmark = { workspace = true }
+reqwest    = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+teams-api  = { workspace = true }
+tokio      = { workspace = true }
+toml       = { workspace = true }

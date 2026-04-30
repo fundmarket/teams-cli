@@ -1,0 +1,129 @@
+use crate::config::Config;
+use crate::oauth;
+use anyhow::Context;
+use anyhow::Result;
+use clap::Subcommand;
+use std::time::Duration;
+use teams_api::TeamsClient;
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCommand {
+    /// Authenticate via OAuth 2.0 device authorization flow
+    Login {
+        /// Client ID of the Azure AD app registration (overrides config / `TEAMS_CLIENT_ID`)
+        #[arg(long)]
+        client_id: Option<String>,
+        /// Tenant ID or domain (default: "common"; overrides config / `TEAMS_TENANT_ID`)
+        #[arg(long)]
+        tenant: Option<String>,
+        /// Override the requested scopes (space-separated)
+        #[arg(long)]
+        scope: Option<String>,
+    },
+    /// Remove stored credentials
+    Logout,
+    /// Show current authentication status
+    Status,
+}
+
+pub async fn run(command: &AuthCommand) -> Result<()> {
+    match command {
+        AuthCommand::Login {
+            client_id,
+            tenant,
+            scope,
+        } => login(client_id.as_deref(), tenant.as_deref(), scope.as_deref()).await,
+        AuthCommand::Logout => logout(),
+        AuthCommand::Status => status().await,
+    }
+}
+
+async fn login(
+    cli_client_id: Option<&str>,
+    cli_tenant: Option<&str>,
+    cli_scope: Option<&str>,
+) -> Result<()> {
+    let mut config = Config::load()?;
+
+    if let Some(id) = cli_client_id {
+        config.client_id = Some(id.to_owned());
+    }
+    if let Some(t) = cli_tenant {
+        config.tenant = Some(t.to_owned());
+    }
+    if let Some(s) = cli_scope {
+        config.scope = Some(s.to_owned());
+    }
+
+    let tenant = config.tenant();
+    let client_id = config.client_id().context(
+        "client_id not set — pass --client-id, set TEAMS_CLIENT_ID, or put it in the config file",
+    )?;
+    let scope = config.scope();
+
+    let http = reqwest::Client::new();
+    let device = oauth::request_device_code(&http, &tenant, &client_id, &scope).await?;
+
+    eprintln!("{}", device.message);
+
+    let mut interval = Duration::from_secs(device.interval.max(1));
+    let token = loop {
+        tokio::time::sleep(interval).await;
+        match oauth::poll_for_token(&http, &tenant, &client_id, &device.device_code).await {
+            Ok(token) => break token,
+            Err(err) if oauth::is_pending(&err) => {}
+            Err(err) if oauth::is_slow_down(&err) => {
+                interval += Duration::from_secs(5);
+            }
+            Err(err) => return Err(err),
+        }
+    };
+
+    config.apply_token(&token);
+    config.save()?;
+
+    let client = TeamsClient::new(&token.access_token);
+    let user = client.me().await.context("failed to verify credentials")?;
+    eprintln!(
+        "Authenticated as {} ({})",
+        user.display_name.as_deref().unwrap_or("?"),
+        user.user_principal_name.as_deref().unwrap_or("?")
+    );
+    Ok(())
+}
+
+fn logout() -> Result<()> {
+    let mut config = Config::load()?;
+    config.clear_tokens();
+    config.save()?;
+    eprintln!("Logged out.");
+    Ok(())
+}
+
+async fn status() -> Result<()> {
+    let mut config = Config::load()?;
+    if config.access_token.is_none() {
+        eprintln!("Not authenticated. Run `teams auth login`.");
+        return Ok(());
+    }
+
+    let http = reqwest::Client::new();
+    let token = match config.resolve_access_token(&http).await {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("Token present but unusable: {err}");
+            return Ok(());
+        }
+    };
+
+    let client = TeamsClient::new(&token);
+    match client.me().await {
+        Ok(user) => eprintln!(
+            "Authenticated as {} ({})",
+            user.display_name.as_deref().unwrap_or("?"),
+            user.user_principal_name.as_deref().unwrap_or("?")
+        ),
+        Err(e) => eprintln!("Token is set but failed to authenticate: {e}"),
+    }
+    Ok(())
+}
