@@ -51,7 +51,7 @@ jobs:
 
       - name: Install system packages (musl)
         if: contains(matrix.target, 'musl')
-        run: sudo apt-get install -y --no-install-recommends clang mold musl-tools
+        run: sudo apt-get install -y --no-install-recommends clang musl-tools
 
       - name: Fetch cache
         uses: mozilla-actions/sccache-action@9e7fa8a12102821edf02ca5dbea1acd0f89a2696 # v0.0.10
