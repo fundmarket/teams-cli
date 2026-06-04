@@ -29,7 +29,7 @@ run = "cargo deny check advisories bans licenses"
 run = "cargo check"
 
 [tasks.ci]
-depends = ["check", "fmt", "clippy", "deny"]
+depends = ["check", "fmt", "clippy", "audit"]
 
 [tasks.fix]
 run = [
