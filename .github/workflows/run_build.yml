@@ -42,10 +42,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Fetch repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust
-        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           target: ${{ matrix.target }}
 
@@ -57,12 +57,15 @@ jobs:
         uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
 
       - name: Set up mise
-        uses: jdx/mise-action@3c2e0cf82a5b2e5249f0d3635a4d83d0ae861518 # v4.2.5
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          version: "2025.10.4"
+          version: "2026.9.15"
 
       - name: Build executable
         run: cargo build --release --target ${{ matrix.target }}
+        env:
+          # Reported by `teams version`; unset (prints `dev`) outside tag builds.
+          BUILD_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
       - name: Build archive (linux/darwin)
         if: contains(matrix.target, 'linux') || contains(matrix.target, 'darwin')
@@ -72,7 +75,7 @@ jobs:
           cp "${{ env.BIN }}" "${{ env.DIST }}"
           tar czf "${{ env.DIST }}${{ matrix.archive }}" "${{ env.DIST }}"
         env:
-          BIN: target/${{ matrix.target }}/release/papers
+          BIN: target/${{ matrix.target }}/release/teams
           DIST: teams-cli-${{ matrix.target }}-${{ inputs.version }}
 
       - name: Build archive (windows)
@@ -83,11 +86,11 @@ jobs:
           cp "${{ env.BIN }}" "${{ env.DIST }}"
           7z a "${{ env.DIST }}${{ matrix.archive }}" "${{ env.DIST }}"
         env:
-          BIN: target/${{ matrix.target }}/release/papers
+          BIN: target/${{ matrix.target }}/release/teams.exe
           DIST: teams-cli-${{ matrix.target }}-${{ inputs.version }}
 
       - name: Upload archive
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: "${{ env.DIST }}${{ matrix.archive }}"
           path: "${{ env.DIST }}${{ matrix.archive }}"

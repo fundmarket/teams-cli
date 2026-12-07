@@ -2,10 +2,9 @@
 lockfile = true
 
 [tools]
-"cargo:cargo-deny"  = "0.19.8"
-"cargo:cargo-insta" = "1.47.2"
-"cargo:taplo-cli"   = { version = "0.10.0" }
-"cargo:wild-linker" = { version = "0.9.0" }
+cargo-deny                   = "0.19.8"
+taplo                        = "0.10.0"
+"github:davidlattimore/wild" = { version = "0.9.0", os = ["linux"] }
 
 [env]
 _.file = ".env"
@@ -38,5 +37,5 @@ run = [
   "cargo +nightly fmt --quiet --all",
   "cargo test --quiet --no-fail-fast --all-features",
   "cargo doc --quiet --no-deps",
-    "taplo fmt -- --quiet",
+  "taplo fmt -- --quiet",
 ]
