@@ -42,6 +42,6 @@ pub enum Command {
         #[command(subcommand)]
         command: MessageCommand,
     },
-    /// Print the git commit hash this binary was built from
+    /// Print the release version (or `dev`) and the git commit hash this binary was built from
     Version,
 }
