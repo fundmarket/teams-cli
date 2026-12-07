@@ -16,14 +16,14 @@ Prebuilt binaries for Linux (x86_64, musl), macOS (aarch64) and Windows (x86_64)
 
 ```toml
 [tools]
-"github:fundmarket/teams-cli" = "0.1.0"
+"github:fundmarket/teams-cli" = "1"
 ```
 
 The repository is private, so mise needs a `GITHUB_TOKEN` with read access to it.
 
 ## Releasing
 
-Push a `v*` tag (e.g. `v0.1.0`) to build the binaries and publish them as a GitHub release.
+Push a `v*` tag (e.g. `v1`) to build the binaries and publish them as a GitHub release.
 
 ## Usage
 
