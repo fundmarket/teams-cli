@@ -23,7 +23,7 @@ The repository is private, so mise needs a `GITHUB_TOKEN` with read access to it
 
 ## Releasing
 
-Push a `v*` tag (e.g. `v1`) to build the binaries and publish them as a GitHub release.
+Run `mise release` on an up-to-date, clean `main` to tag `HEAD` with the next version (`v1`, `v2`, …) and push the tag. The tag push builds the binaries and publishes them as a GitHub release. Pass `--dry-run` to print the tag and commit without creating or pushing anything.
 
 ## Usage
 
