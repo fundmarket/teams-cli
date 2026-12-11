@@ -26,6 +26,15 @@ pub enum AuthCommand {
     Status,
 }
 
+impl AuthCommand {
+    /// Auth commands only change local credentials, never Teams data.
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::Login { .. } | Self::Logout | Self::Status => false,
+        }
+    }
+}
+
 pub async fn run(command: &AuthCommand) -> Result<()> {
     match command {
         AuthCommand::Login {

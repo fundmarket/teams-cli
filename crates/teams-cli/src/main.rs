@@ -7,8 +7,6 @@ mod readonly;
 
 use crate::cli::Cli;
 use crate::cli::Command;
-use crate::commands::chat::ChatCommand;
-use crate::commands::message::MessageCommand;
 use crate::config::Config;
 use anyhow::Result;
 use anyhow::bail;
@@ -30,6 +28,10 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
+    if read_only && cli.command.is_write() {
+        bail!("this command is not available in read-only mode (TEAMS_READONLY=1)");
+    }
+
     if let Command::Auth { command } = &cli.command {
         return commands::auth::run(command).await;
     }
@@ -37,17 +39,6 @@ async fn main() -> Result<()> {
     if let Command::Version = &cli.command {
         println!("{VERSION} ({GIT_HASH})");
         return Ok(());
-    }
-
-    if read_only {
-        let is_write = match &cli.command {
-            Command::Chat { command } => matches!(command, ChatCommand::Create { .. }),
-            Command::Message { command } => matches!(command, MessageCommand::Send(_)),
-            _ => false,
-        };
-        if is_write {
-            bail!("this command is not available in read-only mode (TEAMS_READONLY=1)");
-        }
     }
 
     let mut config = Config::load()?;

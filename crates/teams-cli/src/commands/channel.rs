@@ -19,6 +19,14 @@ pub enum ChannelCommand {
     },
 }
 
+impl ChannelCommand {
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::List { .. } | Self::Get { .. } => false,
+        }
+    }
+}
+
 pub async fn run(command: &ChannelCommand, client: &TeamsClient) -> Result<()> {
     match command {
         ChannelCommand::List { team_id } => {

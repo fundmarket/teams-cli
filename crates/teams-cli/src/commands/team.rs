@@ -14,6 +14,14 @@ pub enum TeamCommand {
     },
 }
 
+impl TeamCommand {
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::List | Self::Get { .. } => false,
+        }
+    }
+}
+
 pub async fn run(command: &TeamCommand, client: &TeamsClient) -> Result<()> {
     match command {
         TeamCommand::List => {

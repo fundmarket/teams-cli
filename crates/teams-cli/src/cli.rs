@@ -45,3 +45,48 @@ pub enum Command {
     /// Print the release version (or `dev`) and the git commit hash this binary was built from
     Version,
 }
+
+impl Command {
+    /// Whether the command modifies Teams data and must be refused when `TEAMS_READONLY=1`.
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::Me | Self::Version => false,
+            Self::Auth { command } => command.is_write(),
+            Self::Team { command } => command.is_write(),
+            Self::Channel { command } => command.is_write(),
+            Self::Chat { command } => command.is_write(),
+            Self::Message { command } => command.is_write(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Cli;
+    use clap::Parser;
+
+    fn is_write(args: &[&str]) -> bool {
+        let cli =
+            Cli::try_parse_from(std::iter::once("teams").chain(args.iter().copied())).unwrap();
+        cli.command.is_write()
+    }
+
+    #[test]
+    fn classifies_write_commands() {
+        assert!(is_write(&[
+            "message", "send", "--chat", "c", "--text", "hi"
+        ]));
+        assert!(is_write(&["chat", "create", "--type", "group"]));
+    }
+
+    #[test]
+    fn classifies_read_commands() {
+        assert!(!is_write(&["me"]));
+        assert!(!is_write(&["version"]));
+        assert!(!is_write(&["auth", "status"]));
+        assert!(!is_write(&["team", "list"]));
+        assert!(!is_write(&["channel", "list", "t"]));
+        assert!(!is_write(&["chat", "list"]));
+        assert!(!is_write(&["message", "list", "--chat", "c"]));
+    }
+}

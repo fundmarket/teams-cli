@@ -60,6 +60,15 @@ pub struct SendArgs {
     pub markdown: bool,
 }
 
+impl MessageCommand {
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::List(_) => false,
+            Self::Send(_) => true,
+        }
+    }
+}
+
 pub async fn run(command: &MessageCommand, client: &TeamsClient) -> Result<()> {
     match command {
         MessageCommand::List(args) => list(args, client).await,

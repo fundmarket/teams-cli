@@ -57,6 +57,15 @@ pub enum ChatCommand {
     },
 }
 
+impl ChatCommand {
+    pub fn is_write(&self) -> bool {
+        match self {
+            Self::List { .. } | Self::Get { .. } => false,
+            Self::Create { .. } => true,
+        }
+    }
+}
+
 pub async fn run(command: &ChatCommand, client: &TeamsClient) -> Result<()> {
     match command {
         ChatCommand::List {
