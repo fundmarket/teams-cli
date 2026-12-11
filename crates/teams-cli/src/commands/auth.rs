@@ -9,6 +9,10 @@ use teams_api::TeamsClient;
 #[derive(Debug, Subcommand)]
 pub enum AuthCommand {
     /// Authenticate via OAuth 2.0 device authorization flow
+    ///
+    /// The default scopes include `ChannelMessage.Read.All`, which requires tenant admin
+    /// consent. On tenants where it has not been granted, pass `--scope` with a smaller set;
+    /// `message list --channel` is then unavailable.
     Login {
         /// Client ID of the Azure AD app registration (overrides config / `TEAMS_CLIENT_ID`)
         #[arg(long)]
@@ -71,7 +75,9 @@ async fn login(
     let scope = config.scope();
 
     let http = oauth::http_client()?;
-    let device = oauth::request_device_code(&http, &tenant, &client_id, &scope).await?;
+    let device = oauth::request_device_code(&http, &tenant, &client_id, &scope)
+        .await
+        .map_err(|err| oauth::with_consent_hint(err, &scope))?;
 
     eprintln!("{}", device.message);
 
@@ -84,7 +90,7 @@ async fn login(
             Err(err) if oauth::is_slow_down(&err) => {
                 interval += Duration::from_secs(5);
             }
-            Err(err) => return Err(err),
+            Err(err) => return Err(oauth::with_consent_hint(err, &scope)),
         }
     };
 

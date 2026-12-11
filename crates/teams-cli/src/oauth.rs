@@ -5,7 +5,8 @@ use serde::Deserialize;
 use std::time::Duration;
 
 pub const DEFAULT_TENANT: &str = "common";
-pub const DEFAULT_SCOPES: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All Chat.ReadBasic ChannelMessage.Read.All ChannelMessage.Send Chat.Read Chat.Create ChatMessage.Send";
+pub const DEFAULT_SCOPES: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All ChannelMessage.Send Chat.Read Chat.Create ChatMessage.Send";
+pub const ADMIN_CONSENT_SCOPE: &str = "ChannelMessage.Read.All";
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 pub fn device_code_url(tenant: &str) -> String {
@@ -113,6 +114,33 @@ pub fn is_timeout(err: &anyhow::Error) -> bool {
     })
 }
 
+/// Adds a remedy to errors caused by scopes the tenant has not consented to,
+/// typically `ADMIN_CONSENT_SCOPE`, which only a tenant admin can grant.
+pub fn with_consent_hint(err: anyhow::Error, scope: &str) -> anyhow::Error {
+    if !is_consent_error(&err) {
+        return err;
+    }
+    let reduced = scope
+        .split_whitespace()
+        .filter(|s| !s.eq_ignore_ascii_case(ADMIN_CONSENT_SCOPE))
+        .collect::<Vec<_>>()
+        .join(" ");
+    err.context(format!(
+        "consent has not been granted for the requested scopes; {ADMIN_CONSENT_SCOPE} requires \
+         tenant admin consent, so ask an admin to grant it or log in without it: \
+         teams auth login --scope \"{reduced}\""
+    ))
+}
+
+fn is_consent_error(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| {
+        let message = e.to_string().to_ascii_lowercase();
+        message.contains("consent")
+            || message.contains("aadsts65001")
+            || message.contains("aadsts90094")
+    })
+}
+
 pub async fn refresh_token(
     http: &reqwest::Client,
     tenant: &str,
@@ -146,5 +174,31 @@ fn token_error(status: u16, bytes: &[u8]) -> anyhow::Error {
             "token endpoint returned {status}: {}",
             String::from_utf8_lossy(bytes)
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DEFAULT_SCOPES;
+    use super::with_consent_hint;
+    use anyhow::anyhow;
+
+    #[test]
+    fn consent_errors_suggest_scopes_without_admin_consent() {
+        let err = anyhow!(
+            "invalid_grant: AADSTS65001: The user or administrator has not consented to use the application"
+        );
+        let hinted =
+            with_consent_hint(err, "User.Read ChannelMessage.Read.All Chat.Read").to_string();
+        assert!(hinted.contains("--scope \"User.Read Chat.Read\""));
+    }
+
+    #[test]
+    fn other_errors_are_unchanged() {
+        let err = anyhow!("expired_token: AADSTS70020: The provided value is expired");
+        assert_eq!(
+            with_consent_hint(err, DEFAULT_SCOPES).to_string(),
+            "expired_token: AADSTS70020: The provided value is expired"
+        );
     }
 }
