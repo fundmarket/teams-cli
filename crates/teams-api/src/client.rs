@@ -5,18 +5,24 @@ use crate::types::Chat;
 use crate::types::Message;
 use crate::types::Team;
 use crate::types::User;
+use reqwest::RequestBuilder;
+use reqwest::StatusCode;
 use reqwest::Url;
 use reqwest::header::ACCEPT;
 use reqwest::header::AUTHORIZATION;
 use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use reqwest::header::HeaderValue;
+use reqwest::header::RETRY_AFTER;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 pub const GRAPH_BASE_URL: &str = "https://graph.microsoft.com/v1.0";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_RETRIES: u32 = 3;
+const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 pub struct TeamsClient {
     http: reqwest::Client,
@@ -67,27 +73,50 @@ impl TeamsClient {
     }
 
     pub async fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, Error> {
-        let response = self.http.get(self.url(path)?).send().await?;
-        let status = response.status();
-        let bytes = response.bytes().await?;
-        if !status.is_success() {
-            return Err(Error::from_response_body(status.as_u16(), &bytes));
-        }
-        Ok(serde_json::from_slice(&bytes)?)
+        let url = self.url(path)?;
+        self.send(
+            || self.http.get(&url),
+            |status| {
+                status == StatusCode::TOO_MANY_REQUESTS || status == StatusCode::SERVICE_UNAVAILABLE
+            },
+        )
+        .await
     }
 
+    /// Retries only on 429: a 503 may arrive after the write was applied.
     pub async fn post<B: serde::Serialize, R: DeserializeOwned>(
         &self,
         path: &str,
         body: &B,
     ) -> Result<R, Error> {
-        let response = self.http.post(self.url(path)?).json(body).send().await?;
-        let status = response.status();
-        let bytes = response.bytes().await?;
-        if !status.is_success() {
-            return Err(Error::from_response_body(status.as_u16(), &bytes));
+        let url = self.url(path)?;
+        self.send(
+            || self.http.post(&url).json(body),
+            |status| status == StatusCode::TOO_MANY_REQUESTS,
+        )
+        .await
+    }
+
+    async fn send<R: DeserializeOwned>(
+        &self,
+        request: impl Fn() -> RequestBuilder,
+        is_retryable: impl Fn(StatusCode) -> bool,
+    ) -> Result<R, Error> {
+        let mut attempt = 0;
+        loop {
+            let response = request().send().await?;
+            let status = response.status();
+            if attempt < MAX_RETRIES && is_retryable(status) {
+                tokio::time::sleep(retry_delay(response.headers().get(RETRY_AFTER), attempt)).await;
+                attempt += 1;
+                continue;
+            }
+            let bytes = response.bytes().await?;
+            if !status.is_success() {
+                return Err(Error::from_response_body(status.as_u16(), &bytes));
+            }
+            return Ok(serde_json::from_slice(&bytes)?);
         }
-        Ok(serde_json::from_slice(&bytes)?)
     }
 
     pub async fn me(&self) -> Result<User, Error> {
@@ -209,6 +238,17 @@ impl TeamsClient {
     }
 }
 
+fn retry_delay(retry_after: Option<&HeaderValue>, attempt: u32) -> Duration {
+    retry_after
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map_or_else(
+            || INITIAL_BACKOFF.saturating_mul(2u32.saturating_pow(attempt)),
+            Duration::from_secs,
+        )
+        .min(MAX_RETRY_DELAY)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +299,31 @@ mod tests {
             client.url("@example.com/me"),
             Err(Error::UntrustedUrl(_))
         ));
+    }
+
+    #[test]
+    fn retry_delay_honours_retry_after_seconds() {
+        let value = HeaderValue::from_static("7");
+        assert_eq!(retry_delay(Some(&value), 0), Duration::from_secs(7));
+    }
+
+    #[test]
+    fn retry_delay_caps_retry_after() {
+        let value = HeaderValue::from_static("3600");
+        assert_eq!(retry_delay(Some(&value), 0), MAX_RETRY_DELAY);
+    }
+
+    #[test]
+    fn retry_delay_backs_off_exponentially_without_retry_after() {
+        assert_eq!(retry_delay(None, 0), Duration::from_secs(1));
+        assert_eq!(retry_delay(None, 1), Duration::from_secs(2));
+        assert_eq!(retry_delay(None, 2), Duration::from_secs(4));
+        assert_eq!(retry_delay(None, 40), MAX_RETRY_DELAY);
+    }
+
+    #[test]
+    fn retry_delay_falls_back_on_http_date() {
+        let value = HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT");
+        assert_eq!(retry_delay(Some(&value), 1), Duration::from_secs(2));
     }
 }
