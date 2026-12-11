@@ -99,7 +99,7 @@ teams message list --chat <chat-id> --all
 
 ## Useful jq paths
 
-The output is raw Graph JSON. Frequently useful selectors:
+The output is Graph JSON limited to the fields the CLI models, with camelCase Graph keys. Unset fields are omitted rather than printed as `null`, so use `// empty` or `select(.field)` for optional ones. Frequently useful selectors:
 
 - `chat list` / `chat get` — `.[].id`, `.[].topic`, `.[].chatType`, `.[].members[].displayName`, `.[].lastUpdatedDateTime`
 - `message list` — `.[].id`, `.[].body.content`, `.[].body.contentType`, `.[].from.user.displayName`, `.[].createdDateTime`
@@ -109,6 +109,7 @@ The output is raw Graph JSON. Frequently useful selectors:
 ## Failure modes worth recognizing
 
 - **401 / auth errors** — token expired or a scope is missing. Re-run `teams auth login`. If a *specific* command 401s but `teams me` works, the issue is scope, not session.
+- **`auth login` fails with a consent error** — the default scopes include `ChannelMessage.Read.All`, which needs tenant admin consent. The error prints a `teams auth login --scope "…"` command without it; suggest that, or ask an admin to grant consent.
 - **403 on `message list --channel ...`** — that endpoint requires `ChannelMessage.Read.All`, which needs admin consent. The user's tenant may not grant it. Don't fight it; tell the user.
 - **`--type oneOnOne` rejected** — passed without `--with`, or with the same user twice. oneOnOne needs exactly two distinct members.
 - **A write command exits without sending** — check `TEAMS_READONLY` first.
