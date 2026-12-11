@@ -31,6 +31,9 @@ pub enum Error {
     #[error("access token is not a valid HTTP header value; run `teams auth login`")]
     InvalidAccessToken,
 
+    #[error("refusing to send the access token to {0}: origin differs from the Graph base URL")]
+    UntrustedUrl(String),
+
     #[error("JSON deserialization error: {0}")]
     Deserialize(#[from] serde_json::Error),
 }

@@ -5,6 +5,7 @@ use crate::types::Chat;
 use crate::types::Message;
 use crate::types::Team;
 use crate::types::User;
+use reqwest::Url;
 use reqwest::header::ACCEPT;
 use reqwest::header::AUTHORIZATION;
 use reqwest::header::CONTENT_TYPE;
@@ -48,16 +49,25 @@ impl TeamsClient {
         })
     }
 
-    fn url(&self, path: &str) -> String {
-        if path.starts_with("http://") || path.starts_with("https://") {
+    fn url(&self, path: &str) -> Result<String, Error> {
+        let url = if path.starts_with("http://") || path.starts_with("https://") {
             path.to_owned()
         } else {
             format!("{}{}", self.base_url, path)
+        };
+        let same_origin = match (Url::parse(&self.base_url), Url::parse(&url)) {
+            (Ok(base), Ok(target)) => base.origin() == target.origin(),
+            _ => false,
+        };
+        if same_origin {
+            Ok(url)
+        } else {
+            Err(Error::UntrustedUrl(url))
         }
     }
 
     pub async fn get<R: DeserializeOwned>(&self, path: &str) -> Result<R, Error> {
-        let response = self.http.get(self.url(path)).send().await?;
+        let response = self.http.get(self.url(path)?).send().await?;
         let status = response.status();
         let bytes = response.bytes().await?;
         if !status.is_success() {
@@ -71,7 +81,7 @@ impl TeamsClient {
         path: &str,
         body: &B,
     ) -> Result<R, Error> {
-        let response = self.http.post(self.url(path)).json(body).send().await?;
+        let response = self.http.post(self.url(path)?).json(body).send().await?;
         let status = response.status();
         let bytes = response.bytes().await?;
         if !status.is_success() {
@@ -207,5 +217,47 @@ mod tests {
     fn new_rejects_token_with_invalid_header_characters() {
         let result = TeamsClient::new("bad\ntoken");
         assert!(matches!(result, Err(Error::InvalidAccessToken)));
+    }
+
+    fn client() -> TeamsClient {
+        TeamsClient::new("token").unwrap()
+    }
+
+    #[test]
+    fn url_joins_relative_path_to_base_url() {
+        assert_eq!(
+            client().url("/me").unwrap(),
+            "https://graph.microsoft.com/v1.0/me"
+        );
+    }
+
+    #[test]
+    fn url_accepts_absolute_url_on_graph_origin() {
+        let next = "https://graph.microsoft.com/v1.0/chats?$skiptoken=abc";
+        assert_eq!(client().url(next).unwrap(), next);
+    }
+
+    #[test]
+    fn url_rejects_absolute_url_on_other_origin() {
+        for url in [
+            "https://example.com/v1.0/me",
+            "http://graph.microsoft.com/v1.0/me",
+            "https://graph.microsoft.com:8443/v1.0/me",
+            "https://graph.microsoft.com.example.com/v1.0/me",
+        ] {
+            assert!(
+                matches!(client().url(url), Err(Error::UntrustedUrl(_))),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn url_rejects_relative_path_that_changes_host() {
+        let client = TeamsClient::with_base_url("token", "https://graph.microsoft.com").unwrap();
+        assert!(matches!(
+            client.url("@example.com/me"),
+            Err(Error::UntrustedUrl(_))
+        ));
     }
 }
