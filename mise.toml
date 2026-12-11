@@ -17,7 +17,7 @@ run = "cargo build --release --all-features"
 run = "cargo test --quiet --all-features"
 
 [tasks.fmt]
-run = ["cargo +nightly fmt --all --quiet", "taplo fmt -- --quiet"]
+run = ["cargo +nightly fmt --all --quiet", "RUST_LOG=warn taplo fmt"]
 
 [tasks.clippy]
 run = "cargo clippy --quiet --all-targets --all-features -- -D warnings"
@@ -41,5 +41,5 @@ run = [
   "cargo +nightly fmt --quiet --all",
   "cargo test --quiet --no-fail-fast --all-features",
   "cargo doc --quiet --no-deps",
-  "taplo fmt -- --quiet",
+  "RUST_LOG=warn taplo fmt",
 ]
