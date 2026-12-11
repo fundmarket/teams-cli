@@ -51,7 +51,7 @@ async fn main() -> Result<()> {
     }
 
     let mut config = Config::load()?;
-    let http = reqwest::Client::new();
+    let http = oauth::http_client()?;
     let access_token = config.resolve_access_token(&http).await?;
     let client = TeamsClient::new(&access_token)?;
 

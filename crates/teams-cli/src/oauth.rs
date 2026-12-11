@@ -2,6 +2,7 @@ use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
 use serde::Deserialize;
+use std::time::Duration;
 
 pub const DEFAULT_TENANT: &str = "common";
 pub const DEFAULT_SCOPES: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All Chat.ReadBasic ChannelMessage.Read.All ChannelMessage.Send Chat.Read Chat.Create ChatMessage.Send";
@@ -13,6 +14,17 @@ pub fn device_code_url(tenant: &str) -> String {
 
 pub fn token_url(tenant: &str) -> String {
     format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token")
+}
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .context("failed to build HTTP client")
 }
 
 #[derive(Debug, Deserialize)]
@@ -92,6 +104,13 @@ pub fn is_pending(err: &anyhow::Error) -> bool {
 
 pub fn is_slow_down(err: &anyhow::Error) -> bool {
     err.chain().any(|e| e.to_string().contains("slow_down"))
+}
+
+pub fn is_timeout(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| {
+        e.downcast_ref::<reqwest::Error>()
+            .is_some_and(reqwest::Error::is_timeout)
+    })
 }
 
 pub async fn refresh_token(

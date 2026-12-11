@@ -11,8 +11,11 @@ use reqwest::header::CONTENT_TYPE;
 use reqwest::header::HeaderMap;
 use reqwest::header::HeaderValue;
 use serde::de::DeserializeOwned;
+use std::time::Duration;
 
 pub const GRAPH_BASE_URL: &str = "https://graph.microsoft.com/v1.0";
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub struct TeamsClient {
     http: reqwest::Client,
@@ -35,6 +38,8 @@ impl TeamsClient {
 
         let http = reqwest::Client::builder()
             .default_headers(headers)
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
             .build()?;
 
         Ok(Self {

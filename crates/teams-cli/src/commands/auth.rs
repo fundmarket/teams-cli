@@ -61,7 +61,7 @@ async fn login(
     )?;
     let scope = config.scope();
 
-    let http = reqwest::Client::new();
+    let http = oauth::http_client()?;
     let device = oauth::request_device_code(&http, &tenant, &client_id, &scope).await?;
 
     eprintln!("{}", device.message);
@@ -71,7 +71,7 @@ async fn login(
         tokio::time::sleep(interval).await;
         match oauth::poll_for_token(&http, &tenant, &client_id, &device.device_code).await {
             Ok(token) => break token,
-            Err(err) if oauth::is_pending(&err) => {}
+            Err(err) if oauth::is_pending(&err) || oauth::is_timeout(&err) => {}
             Err(err) if oauth::is_slow_down(&err) => {
                 interval += Duration::from_secs(5);
             }
@@ -107,7 +107,7 @@ async fn status() -> Result<()> {
         return Ok(());
     }
 
-    let http = reqwest::Client::new();
+    let http = oauth::http_client()?;
     let token = match config.resolve_access_token(&http).await {
         Ok(t) => t,
         Err(err) => {
