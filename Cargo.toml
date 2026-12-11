@@ -13,17 +13,17 @@ rust-version = "1.94"
 teams-api = { path = "crates/teams-api" }
 teams-cli = { path = "crates/teams-cli" }
 
-anyhow       = "1"
-clap         = { version = "4", features = ["derive", "env"] }
-dirs         = "6"
+anyhow         = "1"
+clap           = { version = "4", features = ["derive", "env"] }
+dirs           = "6"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
-reqwest      = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde        = { version = "1", features = ["derive"] }
-serde_json   = "1"
-thiserror    = "2"
-tokio        = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
-toml         = "1.1"
-wiremock     = "0.6"
+reqwest        = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde          = { version = "1", features = ["derive"] }
+serde_json     = "1"
+thiserror      = "2"
+tokio          = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+toml           = "1.1"
+wiremock       = "0.6"
 
 [workspace.lints.rust]
 future_incompatible       = { level = "warn", priority = -1 }

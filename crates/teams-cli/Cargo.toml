@@ -15,13 +15,13 @@ name = "teams"
 path = "src/main.rs"
 
 [dependencies]
-anyhow     = { workspace = true }
-clap       = { workspace = true }
-dirs       = { workspace = true }
+anyhow         = { workspace = true }
+clap           = { workspace = true }
+dirs           = { workspace = true }
 pulldown-cmark = { workspace = true }
-reqwest    = { workspace = true }
-serde      = { workspace = true }
-serde_json = { workspace = true }
-teams-api  = { workspace = true }
-tokio      = { workspace = true }
-toml       = { workspace = true }
+reqwest        = { workspace = true }
+serde          = { workspace = true }
+serde_json     = { workspace = true }
+teams-api      = { workspace = true }
+tokio          = { workspace = true }
+toml           = { workspace = true }
