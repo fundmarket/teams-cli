@@ -19,7 +19,7 @@ run = "cargo test --quiet --all-features"
 run = ["cargo +nightly fmt --all --quiet", "taplo fmt -- --quiet"]
 
 [tasks.clippy]
-run = "cargo clippy --quiet -- -D warnings"
+run = "cargo clippy --quiet --all-targets --all-features -- -D warnings"
 
 [tasks.audit]
 run = "cargo deny check advisories bans licenses"
