@@ -7,7 +7,6 @@ use clap::Subcommand;
 use pulldown_cmark::Options;
 use pulldown_cmark::Parser;
 use pulldown_cmark::html;
-use teams_api::Message;
 use teams_api::TeamsClient;
 
 #[derive(Debug, Subcommand)]
@@ -113,7 +112,7 @@ async fn send(args: &SendArgs, client: &TeamsClient) -> Result<()> {
 }
 
 async fn list(args: &ListArgs, client: &TeamsClient) -> Result<()> {
-    let mut page = if let Some(spec) = &args.channel {
+    let page = if let Some(spec) = &args.channel {
         let (team_id, channel_id) = parse_channel_spec(spec)?;
         client
             .channel_messages(team_id, channel_id, args.top)
@@ -129,13 +128,7 @@ async fn list(args: &ListArgs, client: &TeamsClient) -> Result<()> {
         return Ok(());
     }
 
-    let mut all: Vec<Message> = Vec::new();
-    all.append(&mut page.value);
-    while let Some(next) = page.next_link {
-        page = client.next_page(&next).await?;
-        all.append(&mut page.value);
-    }
-    print_json(&all)?;
+    print_json(&client.collect_pages(page).await?)?;
     Ok(())
 }
 
@@ -158,4 +151,33 @@ fn parse_channel_spec(spec: &str) -> Result<(&str, &str)> {
         bail!("--channel must be `<team-id>:<channel-id>` with non-empty IDs");
     }
     Ok((team, channel))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_channel_spec_splits_at_first_colon() {
+        let spec = "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b:19:abc123@thread.tacv2";
+        assert_eq!(
+            parse_channel_spec(spec).unwrap(),
+            (
+                "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b",
+                "19:abc123@thread.tacv2"
+            )
+        );
+    }
+
+    #[test]
+    fn parse_channel_spec_requires_colon() {
+        assert!(parse_channel_spec("4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b").is_err());
+    }
+
+    #[test]
+    fn parse_channel_spec_rejects_empty_ids() {
+        for spec in [":19:abc@thread.tacv2", "team:", ":"] {
+            assert!(parse_channel_spec(spec).is_err(), "{spec:?}");
+        }
+    }
 }

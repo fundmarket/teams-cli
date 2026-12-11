@@ -207,6 +207,18 @@ impl TeamsClient {
         self.get(next_link).await
     }
 
+    pub async fn collect_pages<T: DeserializeOwned>(
+        &self,
+        mut page: Page<T>,
+    ) -> Result<Vec<T>, Error> {
+        let mut all = std::mem::take(&mut page.value);
+        while let Some(next) = page.next_link {
+            page = self.next_page(&next).await?;
+            all.append(&mut page.value);
+        }
+        Ok(all)
+    }
+
     pub async fn send_channel_message(
         &self,
         team_id: &str,
@@ -252,6 +264,13 @@ fn retry_delay(retry_after: Option<&HeaderValue>, attempt: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::header;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
 
     #[test]
     fn new_rejects_token_with_invalid_header_characters() {
@@ -325,5 +344,134 @@ mod tests {
     fn retry_delay_falls_back_on_http_date() {
         let value = HeaderValue::from_static("Wed, 21 Oct 2015 07:28:00 GMT");
         assert_eq!(retry_delay(Some(&value), 1), Duration::from_secs(2));
+    }
+
+    fn mock_client(server: &MockServer) -> TeamsClient {
+        TeamsClient::with_base_url("token", &server.uri()).unwrap()
+    }
+
+    fn throttled() -> ResponseTemplate {
+        ResponseTemplate::new(429).insert_header("Retry-After", "0")
+    }
+
+    #[tokio::test]
+    async fn collect_pages_follows_next_link_on_mock_server() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/chats/c1/messages"))
+            .and(header("Authorization", "Bearer token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{ "id": "1" }, { "id": "2" }],
+                "@odata.nextLink": format!("{}/page2", server.uri()),
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .and(header("Authorization", "Bearer token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{ "id": "3" }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = mock_client(&server);
+        let first = client.chat_messages("c1", None).await.unwrap();
+        let ids: Vec<String> = client
+            .collect_pages(first)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|message| message.id)
+            .collect();
+        assert_eq!(ids, ["1", "2", "3"]);
+    }
+
+    #[tokio::test]
+    async fn collect_pages_rejects_next_link_on_other_origin() {
+        let server = MockServer::start().await;
+        let page = Page::<User> {
+            value: Vec::new(),
+            next_link: Some("https://example.com/page2".to_owned()),
+        };
+        let result = mock_client(&server).collect_pages(page).await;
+        assert!(matches!(result, Err(Error::UntrustedUrl(_))));
+    }
+
+    #[tokio::test]
+    async fn get_retries_after_throttling() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(throttled())
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "me" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let user = mock_client(&server).me().await.unwrap();
+        assert_eq!(user.id, "me");
+    }
+
+    #[tokio::test]
+    async fn get_gives_up_after_max_retries() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(throttled())
+            .expect(u64::from(MAX_RETRIES) + 1)
+            .mount(&server)
+            .await;
+
+        let result = mock_client(&server).me().await;
+        assert!(matches!(result, Err(Error::GraphRaw { status: 429, .. })));
+    }
+
+    #[tokio::test]
+    async fn post_retries_after_throttling() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chats/c1/messages"))
+            .respond_with(throttled())
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/chats/c1/messages"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "m1" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let message = mock_client(&server)
+            .send_chat_message("c1", "hi", "text")
+            .await
+            .unwrap();
+        assert_eq!(message.id, "m1");
+    }
+
+    #[tokio::test]
+    async fn post_does_not_retry_service_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chats/c1/messages"))
+            .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0"))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let result = mock_client(&server)
+            .send_chat_message("c1", "hi", "text")
+            .await;
+        assert!(matches!(result, Err(Error::GraphRaw { status: 503, .. })));
     }
 }

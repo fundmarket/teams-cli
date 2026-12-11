@@ -82,8 +82,12 @@ impl Config {
     }
 
     fn is_expiring(&self) -> bool {
+        self.is_expiring_at(now_secs())
+    }
+
+    fn is_expiring_at(&self, now: u64) -> bool {
         match self.expires_at {
-            Some(at) => now_secs().saturating_add(REFRESH_LEEWAY_SECS) >= at,
+            Some(at) => now.saturating_add(REFRESH_LEEWAY_SECS) >= at,
             None => true,
         }
     }
@@ -167,12 +171,50 @@ fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
-    use super::write_private;
-    use std::fs;
+    use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
+    const NOW: u64 = 1_700_000_000;
+
+    fn expiring_at(expires_at: Option<u64>, now: u64) -> bool {
+        Config {
+            expires_at,
+            ..Config::default()
+        }
+        .is_expiring_at(now)
+    }
+
+    #[test]
+    fn missing_expiry_counts_as_expiring() {
+        assert!(expiring_at(None, NOW));
+    }
+
+    #[test]
+    fn past_expiry_counts_as_expiring() {
+        assert!(expiring_at(Some(NOW - 1), NOW));
+    }
+
+    #[test]
+    fn expiry_within_leeway_counts_as_expiring() {
+        assert!(expiring_at(Some(NOW + 1), NOW));
+        assert!(expiring_at(Some(NOW + REFRESH_LEEWAY_SECS), NOW));
+    }
+
+    #[test]
+    fn expiry_beyond_leeway_is_not_expiring() {
+        assert!(!expiring_at(Some(NOW + REFRESH_LEEWAY_SECS + 1), NOW));
+        assert!(!expiring_at(Some(NOW + 3600), NOW));
+    }
+
+    #[test]
+    fn leeway_saturates_near_u64_max() {
+        assert!(expiring_at(Some(u64::MAX), u64::MAX - 1));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn write_private_replaces_file_with_owner_only_permissions() {
         let dir = std::env::temp_dir().join(format!("teams-cli-config-{}", std::process::id()));

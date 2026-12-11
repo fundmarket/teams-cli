@@ -4,7 +4,6 @@ use anyhow::bail;
 use clap::Subcommand;
 use clap::ValueEnum;
 use std::collections::HashSet;
-use teams_api::Chat;
 use teams_api::TeamsClient;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -73,17 +72,11 @@ pub async fn run(command: &ChatCommand, client: &TeamsClient) -> Result<()> {
             top,
             all,
         } => {
-            let mut page = client
+            let page = client
                 .chats(chat_type.map(ChatType::as_graph), *top)
                 .await?;
             if *all {
-                let mut acc: Vec<Chat> = Vec::new();
-                acc.append(&mut page.value);
-                while let Some(next) = page.next_link {
-                    page = client.next_page(&next).await?;
-                    acc.append(&mut page.value);
-                }
-                print_json(&acc)?;
+                print_json(&client.collect_pages(page).await?)?;
             } else {
                 print_json(&page.value)?;
             }

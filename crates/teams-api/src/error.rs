@@ -52,3 +52,40 @@ impl Error {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_response_body_parses_graph_error_envelope() {
+        let body = br#"{"error":{"code":"Forbidden","message":"Missing scope","innerError":{}}}"#;
+        let error = Error::from_response_body(403, body);
+        assert!(matches!(
+            &error,
+            Error::Graph { status: 403, body } if body.code == "Forbidden" && body.message == "Missing scope"
+        ));
+        assert_eq!(
+            error.to_string(),
+            "Graph error (403): Forbidden: Missing scope"
+        );
+    }
+
+    #[test]
+    fn from_response_body_keeps_non_json_body_verbatim() {
+        let error = Error::from_response_body(502, b"<html>Bad Gateway</html>");
+        assert!(matches!(
+            &error,
+            Error::GraphRaw { status: 502, body } if body == "<html>Bad Gateway</html>"
+        ));
+    }
+
+    #[test]
+    fn from_response_body_keeps_json_without_envelope_verbatim() {
+        let error = Error::from_response_body(400, br#"{"message":"nope"}"#);
+        assert!(matches!(
+            &error,
+            Error::GraphRaw { status: 400, body } if body == r#"{"message":"nope"}"#
+        ));
+    }
+}
