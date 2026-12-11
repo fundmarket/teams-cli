@@ -20,29 +20,27 @@ pub struct TeamsClient {
 }
 
 impl TeamsClient {
-    pub fn new(access_token: &str) -> Self {
+    pub fn new(access_token: &str) -> Result<Self, Error> {
         Self::with_base_url(access_token, GRAPH_BASE_URL)
     }
 
-    pub fn with_base_url(access_token: &str, base_url: &str) -> Self {
+    pub fn with_base_url(access_token: &str, base_url: &str) -> Result<Self, Error> {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        let auth = format!("Bearer {access_token}");
-        headers.insert(
-            AUTHORIZATION,
-            HeaderValue::from_str(&auth).expect("access token contains invalid header characters"),
-        );
+        let mut auth = HeaderValue::from_str(&format!("Bearer {access_token}"))
+            .map_err(|_| Error::InvalidAccessToken)?;
+        auth.set_sensitive(true);
+        headers.insert(AUTHORIZATION, auth);
 
         let http = reqwest::Client::builder()
             .default_headers(headers)
-            .build()
-            .expect("failed to build HTTP client");
+            .build()?;
 
-        Self {
+        Ok(Self {
             http,
             base_url: base_url.to_owned(),
-        }
+        })
     }
 
     fn url(&self, path: &str) -> String {
@@ -193,5 +191,16 @@ impl TeamsClient {
         });
         self.post(&format!("/chats/{chat_id}/messages"), &body)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_rejects_token_with_invalid_header_characters() {
+        let result = TeamsClient::new("bad\ntoken");
+        assert!(matches!(result, Err(Error::InvalidAccessToken)));
     }
 }

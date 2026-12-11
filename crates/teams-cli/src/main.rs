@@ -53,7 +53,7 @@ async fn main() -> Result<()> {
     let mut config = Config::load()?;
     let http = reqwest::Client::new();
     let access_token = config.resolve_access_token(&http).await?;
-    let client = TeamsClient::new(&access_token);
+    let client = TeamsClient::new(&access_token)?;
 
     match &cli.command {
         Command::Me => commands::me::run(&client).await,

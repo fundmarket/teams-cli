@@ -82,7 +82,7 @@ async fn login(
     config.apply_token(&token);
     config.save()?;
 
-    let client = TeamsClient::new(&token.access_token);
+    let client = TeamsClient::new(&token.access_token)?;
     let user = client.me().await.context("failed to verify credentials")?;
     eprintln!(
         "Authenticated as {} ({})",
@@ -116,7 +116,13 @@ async fn status() -> Result<()> {
         }
     };
 
-    let client = TeamsClient::new(&token);
+    let client = match TeamsClient::new(&token) {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("Token present but unusable: {err}");
+            return Ok(());
+        }
+    };
     match client.me().await {
         Ok(user) => eprintln!(
             "Authenticated as {} ({})",

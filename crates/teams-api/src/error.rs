@@ -28,6 +28,9 @@ pub enum Error {
     #[error("Graph error ({status}): {body}")]
     GraphRaw { status: u16, body: String },
 
+    #[error("access token is not a valid HTTP header value; run `teams auth login`")]
+    InvalidAccessToken,
+
     #[error("JSON deserialization error: {0}")]
     Deserialize(#[from] serde_json::Error),
 }
