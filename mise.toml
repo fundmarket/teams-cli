@@ -5,7 +5,7 @@ lockfile = true
 cargo-deny                   = "0.19.8"
 nushell                      = "0.117.0"
 taplo                        = "0.10.0"
-"github:davidlattimore/wild" = { version = "0.9.0", os = ["linux"] }
+"github:davidlattimore/wild" = { version = "0.11.0", os = ["linux"] }
 
 [env]
 _.file = ".env"
