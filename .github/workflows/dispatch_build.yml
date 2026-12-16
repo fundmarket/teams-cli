@@ -3,6 +3,9 @@ name: dispatch_build
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     uses: ./.github/workflows/run_build.yml
