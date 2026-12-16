@@ -12,6 +12,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
 - `rust-toolchain.toml`, `rustfmt.toml`, `taplo.toml`, `deny.toml` — toolchain, formatting, and `cargo-deny` config
 - `.cargo/config.toml` — cargo build config
 - `README.md` — installation, release and usage notes for humans
+- `LICENSE` — MIT license text, matching `license = "MIT"` in `Cargo.toml`
 - `SKILL.md` — agent skill describing how to *use* the `teams` binary (command surface, workflows, failure modes)
 - `scripts/release.nu` — Nushell release script run via `mise release`: tags `HEAD` of a clean `main` that matches `origin/main` with the next `v<N>` and pushes the tag, which triggers `on_tag_release.yml`; `--dry-run` prints the tag and commit without tagging
 - `.github/` — `dependabot.yml` and CI `workflows/` (checks, tests, builds; `on_tag_release.yml` publishes a GitHub release on `v*` tags; `on_schedule.yml` runs `cargo deny check advisories` daily and on `workflow_dispatch`)
