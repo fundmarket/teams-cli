@@ -18,6 +18,9 @@ rustflags = [
   # Use only libraries/objects shipped with Rust
   "-C",
   "link-self-contained=yes",
+  # wild <= 0.11 reports `-z text` as unsupported on stderr
+  "-A",
+  "linker-messages",
 ]
 
 [target.x86_64-unknown-linux-gnu]
@@ -33,4 +36,6 @@ rustflags = [
   "target-feature=+crt-static",
   "-C",
   "link-self-contained=yes",
+  "-A",
+  "linker-messages",
 ]
