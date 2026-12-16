@@ -7,11 +7,10 @@ edition      = "2024"
 license      = "MIT"
 publish      = false
 authors      = ["Philip Ahlberg <philipahlberg@gmail.com>"]
-rust-version = "1.94"
+rust-version = "1.100"
 
 [workspace.dependencies]
 teams-api = { path = "crates/teams-api" }
-teams-cli = { path = "crates/teams-cli" }
 
 anyhow         = "1"
 clap           = { version = "4", features = ["derive", "env"] }
