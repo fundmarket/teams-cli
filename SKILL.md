@@ -7,7 +7,7 @@ description: Use the `teams` CLI (this repo's binary) to interact with Microsoft
 
 `teams` is a Rust CLI in this repo that wraps the Microsoft Graph endpoints needed to use Microsoft Teams from the terminal. Every command writes JSON to stdout — pipe through `jq` for filtering, never hand-parse it in shell.
 
-If the user is editing the CLI source itself (adding a command, changing types, refactoring), follow `CLAUDE.md` — it documents the workspace layout, the 7-step recipe for adding a command, and style rules. This file is about *using* the binary, not maintaining it.
+If the user is editing the CLI source itself (adding a command, changing types, refactoring), follow `AGENTS.md` — it documents the workspace layout, the 7-step recipe for adding a command, and style rules. This file is about *using* the binary, not maintaining it.
 
 ## Auth: do this first
 
