@@ -36,10 +36,7 @@ depends = ["check", "fmt", "clippy", "audit"]
 
 [tasks.fix]
 run = [
-  "cargo check --quiet",
   "cargo clippy --quiet --all-targets --fix --allow-dirty --allow-staged --no-deps",
   "cargo +nightly fmt --quiet --all",
-  "cargo test --quiet --no-fail-fast --all-features",
-  "cargo doc --quiet --no-deps",
   "RUST_LOG=warn taplo fmt",
 ]
