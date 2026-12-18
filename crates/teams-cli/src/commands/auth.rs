@@ -20,7 +20,7 @@ pub enum AuthCommand {
         /// Tenant ID or domain (default: "common"; overrides config / `TEAMS_TENANT_ID`)
         #[arg(long)]
         tenant: Option<String>,
-        /// Override the requested scopes (space-separated)
+        /// Scopes to request instead of the defaults (space-separated); reused on token refresh until the next login
         #[arg(long)]
         scope: Option<String>,
     },
@@ -64,9 +64,7 @@ async fn login(
     if let Some(t) = cli_tenant {
         config.tenant = Some(t.to_owned());
     }
-    if let Some(s) = cli_scope {
-        config.scope = Some(s.to_owned());
-    }
+    config.scope = cli_scope.map(str::to_owned);
 
     let tenant = config.tenant(cli_tenant);
     let client_id = config.client_id(cli_client_id).context(
@@ -139,11 +137,16 @@ async fn status() -> Result<()> {
         }
     };
     match client.me().await {
-        Ok(user) => eprintln!(
-            "Authenticated as {} ({})",
-            user.display_name.as_deref().unwrap_or("?"),
-            user.user_principal_name.as_deref().unwrap_or("?")
-        ),
+        Ok(user) => {
+            eprintln!(
+                "Authenticated as {} ({})",
+                user.display_name.as_deref().unwrap_or("?"),
+                user.user_principal_name.as_deref().unwrap_or("?")
+            );
+            if let Some(granted) = &config.granted_scope {
+                eprintln!("Granted scopes: {granted}");
+            }
+        }
         Err(e) => eprintln!("Token is set but failed to authenticate: {e}"),
     }
     Ok(())

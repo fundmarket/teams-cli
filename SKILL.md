@@ -130,4 +130,4 @@ If a command fails with an auth error, the missing scope is usually the cause. T
 | `message send --chat` | `ChatMessage.Send` |
 | `message send --channel` | `ChannelMessage.Send` |
 
-Default scopes are baked into `oauth::DEFAULT_SCOPES`; override with `--scope` on `auth login` or by setting `scope` in the config.
+Default scopes are baked into `oauth::DEFAULT_SCOPES`; override with `--scope` on `auth login` (saved for token refreshes; a later `auth login` without `--scope` goes back to the defaults). `teams auth status` prints the scopes actually granted.

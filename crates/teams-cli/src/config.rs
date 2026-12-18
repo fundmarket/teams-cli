@@ -26,6 +26,7 @@ pub struct Config {
     pub refresh_token: Option<String>,
     pub expires_at: Option<u64>,
     pub scope: Option<String>,
+    pub granted_scope: Option<String>,
 }
 
 impl Config {
@@ -128,15 +129,14 @@ impl Config {
             self.refresh_token = Some(rt.clone());
         }
         self.expires_at = Some(now_secs().saturating_add(token.expires_in));
-        if let Some(scope) = &token.scope {
-            self.scope = Some(scope.clone());
-        }
+        self.granted_scope.clone_from(&token.scope);
     }
 
     pub fn clear_tokens(&mut self) {
         self.access_token = None;
         self.refresh_token = None;
         self.expires_at = None;
+        self.granted_scope = None;
     }
 }
 
@@ -222,6 +222,22 @@ mod tests {
     #[test]
     fn leeway_saturates_near_u64_max() {
         assert!(expiring_at(Some(u64::MAX), u64::MAX - 1));
+    }
+
+    #[test]
+    fn apply_token_keeps_requested_scope_and_records_granted_scope() {
+        let mut config = Config {
+            scope: Some("User.Read offline_access".to_owned()),
+            ..Config::default()
+        };
+        config.apply_token(&oauth::TokenResponse {
+            access_token: "access".to_owned(),
+            refresh_token: None,
+            expires_in: 3600,
+            scope: Some("User.Read".to_owned()),
+        });
+        assert_eq!(config.scope.as_deref(), Some("User.Read offline_access"));
+        assert_eq!(config.granted_scope.as_deref(), Some("User.Read"));
     }
 
     #[test]
