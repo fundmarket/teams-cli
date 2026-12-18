@@ -2,6 +2,7 @@
 lockfile = true
 
 [tools]
+"cargo:cargo-edit"           = "0.13.10"
 cargo-deny                   = "0.19.8"
 nushell                      = "0.117.0"
 taplo                        = "0.10.0"

@@ -22,6 +22,11 @@ checksum = "sha256:7db40a864ea299304e3a6c1d9f647fa8f554bb0353e181f63955b21c0dc57
 url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.19.8/cargo-deny-0.19.8-x86_64-pc-windows-msvc.tar.gz"
 url_api = "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases/assets/431893877"
 
+[[tools."cargo:cargo-edit"]]
+version = "0.13.10"
+backend = "cargo:cargo-edit"
+specifiers = ["0.13.10"]
+
 [[tools."github:davidlattimore/wild"]]
 version = "0.11.0"
 backend = "github:davidlattimore/wild"
