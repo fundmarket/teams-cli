@@ -1,7 +1,9 @@
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::anyhow;
+use reqwest::StatusCode;
 use serde::Deserialize;
+use std::fmt;
 use std::time::Duration;
 
 pub const DEFAULT_TENANT: &str = "common";
@@ -31,6 +33,7 @@ pub fn http_client() -> Result<reqwest::Client> {
 #[derive(Debug, Deserialize)]
 pub struct DeviceCodeResponse {
     pub device_code: String,
+    pub expires_in: u64,
     pub interval: u64,
     pub message: String,
 }
@@ -89,13 +92,46 @@ pub async fn poll_for_token(
     if status.is_success() {
         return serde_json::from_slice(&bytes).context("failed to parse token response");
     }
-    let err: TokenErrorResponse =
-        serde_json::from_slice(&bytes).context("failed to parse token error response")?;
-    let message = match err.error_description {
-        Some(desc) => format!("{}: {desc}", err.error),
-        None => err.error,
-    };
-    Err(anyhow!(message).context(format!("token endpoint returned {}", status.as_u16())))
+    Err(poll_error(status, &bytes))
+}
+
+/// A server-side failure while polling, which may clear up before the device
+/// code expires.
+#[derive(Debug)]
+struct TransientPollError {
+    status: StatusCode,
+}
+
+impl fmt::Display for TransientPollError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "token endpoint returned {}", self.status.as_u16())
+    }
+}
+
+impl std::error::Error for TransientPollError {}
+
+fn poll_error(status: StatusCode, bytes: &[u8]) -> anyhow::Error {
+    if status.is_server_error() {
+        return TransientPollError { status }.into();
+    }
+    match serde_json::from_slice::<TokenErrorResponse>(bytes) {
+        Ok(err) => {
+            let message = match err.error_description {
+                Some(desc) => format!("{}: {desc}", err.error),
+                None => err.error,
+            };
+            anyhow!(message).context(format!("token endpoint returned {}", status.as_u16()))
+        }
+        Err(_) => anyhow!(
+            "token endpoint returned {} with an unexpected body: {}",
+            status.as_u16(),
+            String::from_utf8_lossy(bytes)
+        ),
+    }
+}
+
+pub fn is_transient(err: &anyhow::Error) -> bool {
+    err.chain().any(|e| e.is::<TransientPollError>())
 }
 
 pub fn is_pending(err: &anyhow::Error) -> bool {
@@ -180,8 +216,57 @@ fn token_error(status: u16, bytes: &[u8]) -> anyhow::Error {
 #[cfg(test)]
 mod tests {
     use super::DEFAULT_SCOPES;
+    use super::is_pending;
+    use super::is_slow_down;
+    use super::is_transient;
+    use super::poll_error;
     use super::with_consent_hint;
     use anyhow::anyhow;
+    use reqwest::StatusCode;
+
+    const HTML: &[u8] = b"<html><body>502 Bad Gateway</body></html>";
+
+    #[test]
+    fn server_errors_are_transient_whatever_the_body() {
+        assert!(is_transient(&poll_error(StatusCode::BAD_GATEWAY, HTML)));
+        assert!(is_transient(&poll_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            br#"{"error":"temporarily_unavailable"}"#
+        )));
+    }
+
+    #[test]
+    fn pending_and_slow_down_are_recognised() {
+        let pending = poll_error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"authorization_pending","error_description":"waiting"}"#,
+        );
+        assert!(is_pending(&pending));
+        assert!(!is_transient(&pending));
+        assert!(is_slow_down(&poll_error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"slow_down"}"#
+        )));
+    }
+
+    #[test]
+    fn client_errors_without_json_fail_with_the_status() {
+        let err = poll_error(StatusCode::FORBIDDEN, HTML);
+        assert!(!is_transient(&err));
+        assert!(!is_pending(&err));
+        assert!(err.to_string().contains("403"));
+    }
+
+    #[test]
+    fn client_errors_with_json_report_the_error_code() {
+        let err = poll_error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"expired_token","error_description":"AADSTS70020"}"#,
+        );
+        assert!(!is_transient(&err));
+        assert_eq!(err.to_string(), "token endpoint returned 400");
+        assert_eq!(err.root_cause().to_string(), "expired_token: AADSTS70020");
+    }
 
     #[test]
     fn consent_errors_suggest_scopes_without_admin_consent() {

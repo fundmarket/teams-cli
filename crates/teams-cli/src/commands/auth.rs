@@ -4,6 +4,7 @@ use anyhow::Context;
 use anyhow::Result;
 use clap::Subcommand;
 use std::time::Duration;
+use std::time::Instant;
 use teams_api::TeamsClient;
 
 #[derive(Debug, Subcommand)]
@@ -79,12 +80,21 @@ async fn login(
 
     eprintln!("{}", device.message);
 
+    let deadline = Instant::now() + Duration::from_secs(device.expires_in);
     let mut interval = Duration::from_secs(device.interval.max(1));
     let token = loop {
         tokio::time::sleep(interval).await;
         match oauth::poll_for_token(&http, &tenant, &client_id, &device.device_code).await {
             Ok(token) => break token,
-            Err(err) if oauth::is_pending(&err) || oauth::is_timeout(&err) => {}
+            Err(err)
+                if oauth::is_pending(&err)
+                    || oauth::is_timeout(&err)
+                    || oauth::is_transient(&err) =>
+            {
+                if Instant::now() >= deadline {
+                    return Err(err.context("device code expired before login completed"));
+                }
+            }
             Err(err) if oauth::is_slow_down(&err) => {
                 interval += Duration::from_secs(5);
             }

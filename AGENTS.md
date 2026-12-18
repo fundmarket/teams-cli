@@ -25,7 +25,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
   - `src/main.rs` — dispatch, `version` output (`BUILD_VERSION` from the tag in release builds, else `dev`) + `TEAMS_READONLY` write gate
   - `src/cli.rs` — top-level `Cli` / `Command` enum; `Command::is_write()` classifies write commands
   - `src/config.rs` — TOML config in `dirs::config_dir()/teams-cli/config.toml`, written atomically (temp file + rename) with mode 0600 on Unix; refreshes the access token on demand when <60 s remain
-  - `src/oauth.rs` — device-code request + token poll + refresh against `login.microsoftonline.com`; `http_client()` builds the shared OAuth client (10 s connect / 30 s request timeouts); `with_consent_hint` adds a remedy to consent errors
+  - `src/oauth.rs` — device-code request + token poll + refresh against `login.microsoftonline.com`; `auth login` keeps polling on `authorization_pending`, request timeouts and any 5xx (`is_transient`) until the device code expires, and stops on other errors (non-JSON 4xx bodies are reported with their status); `http_client()` builds the shared OAuth client (10 s connect / 30 s request timeouts); `with_consent_hint` adds a remedy to consent errors
   - `src/output.rs`, `src/readonly.rs` — `print_json`, `TEAMS_READONLY` env parser
   - `src/commands/` — one module per subcommand: `auth`, `me`, `team`, `channel`, `chat`, `message`
 
