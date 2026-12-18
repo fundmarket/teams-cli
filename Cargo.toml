@@ -6,7 +6,7 @@ members  = ["crates/teams-api", "crates/teams-cli"]
 edition      = "2024"
 license      = "MIT"
 publish      = false
-authors      = ["Philip Ahlberg <philipahlberg@gmail.com>"]
+authors      = ["Philip Ahlberg <pa@fundmarket.dk>"]
 rust-version = "1.100"
 
 [workspace.dependencies]
