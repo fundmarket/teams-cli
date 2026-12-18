@@ -9,6 +9,8 @@ permissions:
   contents: read
 
 env:
+  # cargo-edit and nushell only back local `cargo upgrade` and `mise release`.
+  MISE_DISABLE_TOOLS: "cargo:cargo-edit,nushell"
   CARGO_TERM_COLOR: always
 
 jobs:

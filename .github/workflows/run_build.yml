@@ -12,6 +12,8 @@ defaults:
     shell: bash -euxo pipefail {0}
 
 env:
+  # cargo-edit and nushell only back local `cargo upgrade` and `mise release`.
+  MISE_DISABLE_TOOLS: "cargo:cargo-edit,nushell"
   CARGO_INCREMENTAL: 0
   CARGO_TERM_COLOR: always
   RUSTC_WRAPPER: "sccache"
