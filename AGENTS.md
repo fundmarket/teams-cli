@@ -60,7 +60,7 @@ Run `mise fix` after a round of changes.
 
 `message list` accepts `--top N` (forwards to Graph `$top`) and `--all` (follows `@odata.nextLink` and concatenates pages). `message send` accepts `--text "…"` or `--stdin`, with optional `--html` to send `contentType: html` or `--markdown` to render Markdown to HTML before sending. `chat list` accepts `--type <oneOnOne|group|meeting>` to filter via Graph `$filter=chatType eq '…'`, plus `--top N` (forwards to Graph `$top`) and `--all` (follows `@odata.nextLink` and concatenates pages). `chat create` requires `--type <oneOnOne|group|meeting>` and accepts zero or more `--with <user-id>` arguments; the authenticated user is always included as an `owner`. `--type oneOnOne` requires at least 2 distinct members (Graph rejects single-member oneOnOne chats), so pass at least one `--with <user-id>`.
 
-`TEAMS_READONLY=1` blocks write commands, as classified by `Command::is_write()` in `cli.rs` (each subcommand enum implements its own `is_write()`). The current write ops are `message send` and `chat create`; `auth` commands only touch local credentials and are not writes. Any value other than `0` or `1` is an error.
+`TEAMS_READONLY=1` blocks write commands, as classified by `Command::is_write()` in `cli.rs` (each subcommand enum implements its own `is_write()`). The current write ops are `message send` and `chat create`; `auth` commands only touch local credentials and are not writes. Any value other than `0` or `1` is an error, raised only when running a write command so that read commands and `--help` still work.
 
 # Adding a new command
 

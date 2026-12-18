@@ -24,11 +24,9 @@ const GIT_HASH: &str = env!("BUILD_GIT_HASH");
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let read_only = readonly::read_only_mode()?;
-
     let cli = Cli::parse();
 
-    if read_only && cli.command.is_write() {
+    if cli.command.is_write() && readonly::read_only_mode()? {
         bail!("this command is not available in read-only mode (TEAMS_READONLY=1)");
     }
 
