@@ -14,29 +14,39 @@ _.file = ".env"
 run = "cargo build --release --all-features"
 
 [tasks.test]
-run = "cargo test --quiet --all-features"
+usage = 'flag "--target <target>" help="Rust target triple to test"'
+run   = "cargo test --quiet --all-features{% if usage.target %} --target {{usage.target}}{% endif %}"
 
 [tasks.fmt]
-run = ["cargo +nightly fmt --all --quiet", "RUST_LOG=warn taplo fmt"]
+env = { RUST_LOG = "warn" }
+run = ["cargo +nightly fmt --all --quiet", "taplo fmt"]
+
+[tasks.fmt-check]
+env = { RUST_LOG = "warn" }
+run = ["cargo +nightly fmt --all -- --check", "taplo fmt --check"]
 
 [tasks.clippy]
 run = "cargo clippy --quiet --all-targets --all-features -- -D warnings"
 
 [tasks.audit]
-run = "cargo deny check advisories bans licenses"
+run = "cargo deny check bans licenses sources"
 
-[tasks.check]
-run = "cargo check"
+[tasks.advisories]
+run = "cargo deny check advisories"
 
 [tasks.release]
 run = "nu scripts/release.nu"
 
+[tasks.lint]
+depends = ["fmt-check", "clippy", "audit"]
+
 [tasks.ci]
-depends = ["check", "fmt", "clippy", "audit"]
+depends = ["lint", "test"]
 
 [tasks.fix]
+env = { RUST_LOG = "warn" }
 run = [
   "cargo clippy --quiet --all-targets --fix --allow-dirty --allow-staged --no-deps",
   "cargo +nightly fmt --quiet --all",
-  "RUST_LOG=warn taplo fmt",
+  "taplo fmt",
 ]

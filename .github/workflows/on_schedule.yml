@@ -27,4 +27,4 @@ jobs:
           version: "2026.9.15"
 
       - name: Run cargo deny check
-        run: cargo deny check advisories
+        run: mise run advisories

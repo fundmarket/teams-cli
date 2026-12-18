@@ -55,8 +55,5 @@ jobs:
         with:
           version: "2026.9.15"
 
-      - name: Build tests
-        run: cargo test --no-run --target ${{ matrix.target }}
-
       - name: Run tests
-        run: cargo test --target ${{ matrix.target }}
+        run: mise run test --target ${{ matrix.target }}

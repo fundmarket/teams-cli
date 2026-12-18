@@ -35,11 +35,5 @@ jobs:
         with:
           version: "2026.9.15"
 
-      - name: Run cargo fmt
-        run: cargo +nightly fmt -v --all -- --check
-
-      - name: Run cargo deny check
-        run: cargo deny check bans licenses sources
-
-      - name: Run cargo clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Run lints
+        run: mise run lint
