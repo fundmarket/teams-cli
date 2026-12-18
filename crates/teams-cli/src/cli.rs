@@ -89,4 +89,13 @@ mod tests {
         assert!(!is_write(&["chat", "list"]));
         assert!(!is_write(&["message", "list", "--chat", "c"]));
     }
+
+    #[test]
+    fn chat_create_rejects_meeting_type() {
+        let parse = |args: &[&str]| {
+            Cli::try_parse_from(std::iter::once("teams").chain(args.iter().copied()))
+        };
+        assert!(parse(&["chat", "create", "--type", "meeting"]).is_err());
+        assert!(parse(&["chat", "list", "--type", "meeting"]).is_ok());
+    }
 }

@@ -43,7 +43,7 @@ Setting `TEAMS_READONLY=1` blocks every write command. The current write ops are
 ### Chats
 - `teams chat list [--type oneOnOne|group|meeting] [--top N] [--all]` — recent chats with members expanded inline
 - `teams chat get <chat-id>` — single chat with members
-- `teams chat create --type <oneOnOne|group|meeting> [--with <user-id>...]` — write op; the authenticated user is always added as owner. `--type oneOnOne` requires at least one `--with`, since Graph rejects single-member oneOnOne chats.
+- `teams chat create --type <oneOnOne|group> [--with <user-id>...]` — write op; the authenticated user is always added as owner. Duplicate `--with` IDs and your own ID are dropped. `--type oneOnOne` requires exactly one other user via `--with`. Meeting chats can't be created this way; they come from online meetings.
 
 ### Messages
 - `teams message list --chat <chat-id> [--top N] [--all]`
@@ -111,7 +111,7 @@ The output is Graph JSON limited to the fields the CLI models, with camelCase Gr
 - **401 / auth errors** — token expired or a scope is missing. Re-run `teams auth login`. If a *specific* command 401s but `teams me` works, the issue is scope, not session.
 - **`auth login` fails with a consent error** — the default scopes include `ChannelMessage.Read.All`, which needs tenant admin consent. The error prints a `teams auth login --scope "…"` command without it; suggest that, or ask an admin to grant consent.
 - **403 on `message list --channel ...`** — that endpoint requires `ChannelMessage.Read.All`, which needs admin consent. The user's tenant may not grant it. Don't fight it; tell the user.
-- **`--type oneOnOne` rejected** — passed without `--with`, or with the same user twice. oneOnOne needs exactly two distinct members.
+- **`--type oneOnOne` rejected** — passed without `--with`, with only your own ID, or with more than one other user. oneOnOne needs exactly two distinct members; use `--type group` for more.
 - **A write command exits without sending** — check `TEAMS_READONLY` first.
 
 ## Scope reference
