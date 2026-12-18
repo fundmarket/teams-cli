@@ -68,8 +68,8 @@ async fn login(
         config.scope = Some(s.to_owned());
     }
 
-    let tenant = config.tenant();
-    let client_id = config.client_id().context(
+    let tenant = config.tenant(cli_tenant);
+    let client_id = config.client_id(cli_client_id).context(
         "client_id not set — pass --client-id, set TEAMS_CLIENT_ID, or put it in the config file",
     )?;
     let scope = config.scope();

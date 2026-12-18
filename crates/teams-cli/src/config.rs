@@ -61,18 +61,22 @@ impl Config {
         Ok(())
     }
 
-    pub fn tenant(&self) -> String {
-        std::env::var("TEAMS_TENANT_ID")
-            .ok()
-            .or_else(|| self.tenant.clone())
-            .unwrap_or_else(|| oauth::DEFAULT_TENANT.to_owned())
+    pub fn tenant(&self, flag: Option<&str>) -> String {
+        resolve(
+            flag,
+            std::env::var("TEAMS_TENANT_ID").ok(),
+            self.tenant.as_deref(),
+        )
+        .unwrap_or_else(|| oauth::DEFAULT_TENANT.to_owned())
     }
 
-    pub fn client_id(&self) -> Result<String> {
-        std::env::var("TEAMS_CLIENT_ID")
-            .ok()
-            .or_else(|| self.client_id.clone())
-            .context("client_id not set — run `teams auth login` or set TEAMS_CLIENT_ID")
+    pub fn client_id(&self, flag: Option<&str>) -> Result<String> {
+        resolve(
+            flag,
+            std::env::var("TEAMS_CLIENT_ID").ok(),
+            self.client_id.as_deref(),
+        )
+        .context("client_id not set — run `teams auth login` or set TEAMS_CLIENT_ID")
     }
 
     pub fn scope(&self) -> String {
@@ -105,8 +109,8 @@ impl Config {
         let refresh = self.refresh_token.clone().context(
             "access token expired and no refresh token available — run `teams auth login`",
         )?;
-        let tenant = self.tenant();
-        let client_id = self.client_id()?;
+        let tenant = self.tenant(None);
+        let client_id = self.client_id(None)?;
         let scope = self.scope();
 
         let token = oauth::refresh_token(http, &tenant, &client_id, &refresh, &scope).await?;
@@ -134,6 +138,12 @@ impl Config {
         self.refresh_token = None;
         self.expires_at = None;
     }
+}
+
+fn resolve(flag: Option<&str>, env: Option<String>, config: Option<&str>) -> Option<String> {
+    flag.map(str::to_owned)
+        .or(env)
+        .or_else(|| config.map(str::to_owned))
 }
 
 /// Replaces `path` atomically with an owner-only file so concurrent writers
@@ -212,6 +222,31 @@ mod tests {
     #[test]
     fn leeway_saturates_near_u64_max() {
         assert!(expiring_at(Some(u64::MAX), u64::MAX - 1));
+    }
+
+    #[test]
+    fn flag_overrides_env_and_config() {
+        assert_eq!(
+            resolve(Some("flag"), Some("env".to_owned()), Some("config")).as_deref(),
+            Some("flag")
+        );
+    }
+
+    #[test]
+    fn env_overrides_config() {
+        assert_eq!(
+            resolve(None, Some("env".to_owned()), Some("config")).as_deref(),
+            Some("env")
+        );
+    }
+
+    #[test]
+    fn config_is_used_without_flag_or_env() {
+        assert_eq!(
+            resolve(None, None, Some("config")).as_deref(),
+            Some("config")
+        );
+        assert_eq!(resolve(None, None, None), None);
     }
 
     #[cfg(unix)]
