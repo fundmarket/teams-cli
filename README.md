@@ -61,7 +61,7 @@ teams auth login --scope "offline_access User.Read Team.ReadBasic.All Channel.Re
 
 ## Usage
 
-Run `teams --help` to see the available commands. Every command prints JSON, so pipe it through `jq`:
+Run `teams help` for an overview and `teams help <command> <subcommand>` (e.g. `teams help message send`) for a command's options, output fields, required scope and examples. Teams commands print JSON, so pipe them through `jq`:
 
 ```sh
 teams me
@@ -72,6 +72,23 @@ teams message send --chat <chat-id> --text "Hello from the terminal"
 ```
 
 Set `TEAMS_READONLY=1` to block write commands such as `message send` and `chat create`.
+
+## Agent skill
+
+The repository ships an agent skill that teaches coding agents to use `teams`. Install it with:
+
+```sh
+npx skills add fundmarket/teams-cli
+```
+
+The skill points agents at `teams help`, so the commands they learn always match the installed `teams`, including a version pinned per project with mise.
+
+The skill used to live at the root of the repository. If you installed it from there, `npx skills update` won't follow the move. Remove it and install it again:
+
+```sh
+npx skills remove teams-cli
+npx skills add fundmarket/teams-cli
+```
 
 ## Releasing
 

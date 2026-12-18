@@ -6,8 +6,15 @@ use teams_api::TeamsClient;
 #[derive(Debug, Subcommand)]
 pub enum TeamCommand {
     /// List teams the authenticated user is a member of
+    ///
+    /// Prints a JSON array of teams with `id`, `displayName`, `description` and
+    /// `visibility`. Requires the `Team.ReadBasic.All` scope (`User.Read` suffices on most
+    /// tenants).
     List,
     /// Get a single team by ID
+    ///
+    /// Prints a JSON object with `id`, `displayName`, `description` and `visibility`.
+    /// Requires the `Team.ReadBasic.All` scope.
     Get {
         /// Team ID (GUID)
         id: String,

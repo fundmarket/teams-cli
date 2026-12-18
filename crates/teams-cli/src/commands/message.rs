@@ -9,11 +9,49 @@ use pulldown_cmark::Parser;
 use pulldown_cmark::html;
 use teams_api::TeamsClient;
 
+const MESSAGE_LIST_EXAMPLES: &str = r#"Examples:
+# Latest 20 messages in a channel
+teams message list --channel <team-id>:<channel-id> --top 20
+
+# Whole chat history as "sender: text"
+teams message list --chat <chat-id> --all \
+  | jq -r '.[] | "\(.from.user.displayName // "?"): \(.body.content)"'"#;
+
+const MESSAGE_SEND_EXAMPLES: &str = r#"Examples:
+# Short plain-text message
+teams message send --chat <chat-id> --text "On my way"
+
+# Formatted multi-line message; a quoted heredoc keeps the body intact
+teams message send --channel <team-id>:<channel-id> --markdown --stdin <<'EOF'
+## Status
+- thing one shipped
+- thing two **blocked** on review
+EOF"#;
+
 #[derive(Debug, Subcommand)]
 pub enum MessageCommand {
     /// List messages in a channel or chat
+    ///
+    /// Prints a JSON array of messages with `id`, `messageType`, `createdDateTime`,
+    /// `lastModifiedDateTime`, `deletedDateTime`, `replyToId`, `subject`, `from` (`user` or
+    /// `application`, each with `id` and `displayName`), `body` (`content` and
+    /// `contentType`), `attachments` and `mentions`. Without `--all`, only the first page
+    /// is returned.
+    ///
+    /// `--chat` requires the `Chat.Read` scope. `--channel` requires
+    /// `ChannelMessage.Read.All`, which needs tenant admin consent; without it the request
+    /// fails with 403.
+    #[command(after_long_help = MESSAGE_LIST_EXAMPLES)]
     List(ListArgs),
     /// Send a message to a channel or chat
+    ///
+    /// Write command, refused when `TEAMS_READONLY=1`. The body comes from `--text` or, for
+    /// multi-line content, `--stdin`. It is sent as plain text unless `--markdown` (rendered
+    /// to HTML first) or `--html` is given. Prints the sent message as a JSON object.
+    ///
+    /// `--chat` requires the `ChatMessage.Send` scope, `--channel` requires
+    /// `ChannelMessage.Send`.
+    #[command(after_long_help = MESSAGE_SEND_EXAMPLES)]
     Send(SendArgs),
 }
 

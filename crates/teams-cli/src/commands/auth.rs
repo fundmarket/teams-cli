@@ -11,9 +11,15 @@ use teams_api::TeamsClient;
 pub enum AuthCommand {
     /// Authenticate via OAuth 2.0 device authorization flow
     ///
+    /// Interactive: prints a code and a URL on stderr, then waits until the user enters the
+    /// code in a browser and approves, or the code expires. Saves the client ID, tenant,
+    /// scopes and tokens to the config file; later commands refresh the access token
+    /// automatically.
+    ///
     /// The default scopes include `ChannelMessage.Read.All`, which requires tenant admin
-    /// consent. On tenants where it has not been granted, pass `--scope` with a smaller set;
-    /// `message list --channel` is then unavailable.
+    /// consent. On tenants where it has not been granted, login fails with a hint showing the
+    /// `--scope` value without it; `message list --channel` is then unavailable.
+    #[command(after_long_help = format!("Default scopes:\n  {}", oauth::DEFAULT_SCOPES))]
     Login {
         /// Client ID of the Azure AD app registration (overrides config / `TEAMS_CLIENT_ID`)
         #[arg(long)]
@@ -26,8 +32,15 @@ pub enum AuthCommand {
         scope: Option<String>,
     },
     /// Remove stored credentials
+    ///
+    /// Clears the tokens and granted scopes from the config file; the client ID, tenant and
+    /// requested scopes are kept for the next `auth login`.
     Logout,
     /// Show current authentication status
+    ///
+    /// Refreshes the access token if needed, then prints the authenticated user and the
+    /// granted scopes as plain text on stderr. Exits successfully even when not
+    /// authenticated, so read the message rather than the exit code.
     Status,
 }
 

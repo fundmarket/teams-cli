@@ -6,6 +6,21 @@ use clap::ValueEnum;
 use std::collections::HashSet;
 use teams_api::TeamsClient;
 
+const CHAT_LIST_EXAMPLES: &str = r#"Examples:
+# Find the 1:1 chat with someone by name
+teams chat list --type oneOnOne --all \
+  | jq -r '.[] | select(.members[].displayName == "Bob Smith") | .id' | head -1
+
+# Recently active group chats with their topics
+teams chat list --type group --top 10 | jq -r '.[] | "\(.lastUpdatedDateTime) \(.topic // "")"'"#;
+
+const CHAT_CREATE_EXAMPLES: &str = r#"Examples:
+# 1:1 chat with a user; returns the existing chat if there is one
+teams chat create --type oneOnOne --with <user-id>
+
+# Group chat with two other users
+teams chat create --type group --with <user-id> --with <user-id>"#;
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ChatType {
     #[value(name = "oneOnOne")]
@@ -46,6 +61,12 @@ impl NewChatType {
 #[derive(Debug, Subcommand)]
 pub enum ChatCommand {
     /// List chats the authenticated user is part of
+    ///
+    /// Prints a JSON array of chats with `id`, `topic`, `chatType`, `webUrl`,
+    /// `createdDateTime`, `lastUpdatedDateTime` and `members`. Each member has `id`,
+    /// `displayName`, `email`, `userId`, `tenantId` and `roles`. Without `--all`, only the
+    /// first page is returned. Requires the `Chat.Read` scope.
+    #[command(after_long_help = CHAT_LIST_EXAMPLES)]
     List {
         /// Filter by chat type
         #[arg(long = "type", value_name = "TYPE")]
@@ -58,11 +79,21 @@ pub enum ChatCommand {
         all: bool,
     },
     /// Get a single chat by ID
+    ///
+    /// Prints a JSON object with the same fields as `chat list`, members included. Requires
+    /// the `Chat.Read` scope.
     Get {
         /// Chat ID
         id: String,
     },
     /// Create a chat including the authenticated user
+    ///
+    /// Write command, refused when `TEAMS_READONLY=1`. The authenticated user is always added
+    /// as an owner; repeated `--with` IDs and the user's own ID are dropped. `--type oneOnOne`
+    /// needs exactly one `--with` user other than yourself; use `--type group` for more.
+    /// Meeting chats can't be created this way; they come from online meetings. Prints the
+    /// created chat as a JSON object. Requires the `Chat.Create` scope.
+    #[command(after_long_help = CHAT_CREATE_EXAMPLES)]
     Create {
         /// Chat type to create (meeting chats are created by online meetings)
         #[arg(long = "type", value_name = "TYPE")]

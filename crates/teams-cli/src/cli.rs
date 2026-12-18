@@ -6,8 +6,43 @@ use crate::commands::team::TeamCommand;
 use clap::Parser;
 use clap::Subcommand;
 
+const AFTER_LONG_HELP: &str = r"Getting started:
+  teams auth login        Sign in; interactive, the user approves a code in a browser
+  teams me                Check that the session works
+  teams help <command>    Show a command's options, output fields and required scope
+
+Output:
+  Teams commands print JSON to stdout: an array for `list`, an object otherwise. Fields
+  the API leaves unset are omitted rather than printed as null. `auth` commands report
+  in plain text on stderr; `version` prints plain text.
+
+IDs:
+  Teams, channels and chats are addressed by Microsoft Graph IDs, which come from
+  `team list`, `channel list <team-id>` and `chat list`. `message` commands address a
+  channel as `<team-id>:<channel-id>`. User IDs come from `teams me` and the `userId`
+  of chat members.
+
+Environment:
+  TEAMS_CLIENT_ID    Client ID of the Entra app registration, for `auth login`
+  TEAMS_TENANT_ID    Tenant ID or domain, for `auth login` (default: common)
+  TEAMS_READONLY     Set to 1 to refuse write commands (`message send`, `chat create`)
+
+Config file (client ID, tenant, scopes, tokens):
+  macOS      ~/Library/Application Support/teams-cli/config.toml
+  Linux      $XDG_CONFIG_HOME/teams-cli/config.toml, or ~/.config/teams-cli/config.toml
+  Windows    %APPDATA%\teams-cli\config.toml
+
+Errors:
+  A 401 or 403 from a command while `teams me` works means the session lacks the scope
+  that command needs. Each command's help names its scope, and `teams auth status`
+  lists the granted scopes.";
+
 #[derive(Debug, Parser)]
-#[command(name = "teams", about = "CLI for the Microsoft Teams API")]
+#[command(
+    name = "teams",
+    about = "CLI for the Microsoft Teams API",
+    after_long_help = AFTER_LONG_HELP
+)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -16,6 +51,9 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Show the authenticated user
+    ///
+    /// Prints a JSON object with `id`, `displayName`, `userPrincipalName`, `mail`,
+    /// `givenName`, `surname` and `jobTitle`. Requires the `User.Read` scope.
     Me,
     /// Manage authentication
     Auth {
@@ -63,12 +101,18 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::Cli;
+    use clap::CommandFactory;
     use clap::Parser;
 
     fn is_write(args: &[&str]) -> bool {
         let cli =
             Cli::try_parse_from(std::iter::once("teams").chain(args.iter().copied())).unwrap();
         cli.command.is_write()
+    }
+
+    #[test]
+    fn command_definition_is_valid() {
+        Cli::command().debug_assert();
     }
 
     #[test]

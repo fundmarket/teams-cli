@@ -13,7 +13,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
 - `.cargo/config.toml` — cargo build config
 - `README.md` — installation, first-time setup (Entra app registration, login, config file location), usage and release notes for humans
 - `LICENSE` — MIT license text, matching `license = "MIT"` in `Cargo.toml`
-- `SKILL.md` — agent skill describing how to *use* the `teams` binary (command surface, workflows, failure modes)
+- `skills/teams-cli/SKILL.md` — installable agent skill (`npx skills add fundmarket/teams-cli`) for *using* the `teams` binary; a stub that points at `teams help`, so the usage docs live in the clap help text and can't drift from the installed version. Not at the repo root, or `npx skills add` would copy the whole repo as the skill folder
 - `scripts/release.nu` — Nushell release script run via `mise release`: tags `HEAD` of a clean `main` that matches `origin/main` with the next `v<N>` and pushes the tag, which triggers `on_tag_release.yml`; `--dry-run` prints the tag and commit without tagging
 - `.github/` — `dependabot.yml` and CI `workflows/` (`run_checks.yml` runs `mise run lint`, `run_tests.yml` runs `mise run test --target` per target, builds; `on_tag_release.yml` publishes a GitHub release on `v*` tags; `on_schedule.yml` runs `mise run advisories` daily and on `workflow_dispatch`; workflows that set up mise set `MISE_DISABLE_TOOLS: "cargo:cargo-edit,nushell"` so the local-only `cargo-edit` and `nushell` aren't installed)
 - `crates/teams-api/` — typed wrapper around Microsoft Graph endpoints used by the CLI
@@ -23,7 +23,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
 - `crates/teams-cli/` — the `teams` binary (Clap-derived)
   - `build.rs` — embeds the git commit hash as `BUILD_GIT_HASH`; reruns when `HEAD`, the current branch ref or `packed-refs` changes (worktree-aware)
   - `src/main.rs` — dispatch, `version` output (`BUILD_VERSION` from the tag in release builds, else `dev`) + `TEAMS_READONLY` write gate
-  - `src/cli.rs` — top-level `Cli` / `Command` enum; `Command::is_write()` classifies write commands
+  - `src/cli.rs` — top-level `Cli` / `Command` enum and the top-level long help (`AFTER_LONG_HELP`: output format, IDs, environment, config paths, errors); `Command::is_write()` classifies write commands
   - `src/config.rs` — TOML config in `dirs::config_dir()/teams-cli/config.toml`, written atomically (temp file + rename) with mode 0600 on Unix; refreshes the access token on demand when <60 s remain
   - `src/oauth.rs` — device-code request + token poll + refresh against `login.microsoftonline.com`; `auth login` keeps polling on `authorization_pending`, request timeouts and any 5xx (`is_transient`) until the device code expires, and stops on other errors (non-JSON 4xx bodies are reported with their status); `http_client()` builds the shared OAuth client (10 s connect / 30 s request timeouts); `with_consent_hint` adds a remedy to consent errors
   - `src/output.rs`, `src/readonly.rs` — `print_json`, `TEAMS_READONLY` env parser
@@ -72,6 +72,7 @@ Each subcommand follows the same shape — see `commands/team.rs` and `types/tea
 4. Add the CLI module in `crates/teams-cli/src/commands/{name}.rs` mirroring `team.rs`.
 5. Wire it into `commands/mod.rs`, `cli.rs` (import + `Command` arm), and `main.rs` (dispatch arm).
 6. Implement `is_write()` on the new subcommand enum, matching every variant explicitly (no wildcard arms, so new variants must be classified), and delegate to it from `Command::is_write` in `cli.rs`.
-7. Update the table above with the endpoint and required scope.
+7. Write the help text: the doc comment's first line is the `-h` summary; the following paragraphs (shown by `--help` and `teams help …`) state the JSON output fields, the required scope and, for writes, that `TEAMS_READONLY=1` refuses the command. Put copy-pasteable examples in an `after_long_help` constant named `<COMMAND>_<SUBCOMMAND>_EXAMPLES`, unindented so heredocs work when pasted. The help is the usage documentation for agents (see `skills/teams-cli/SKILL.md`), so keep it accurate when behaviour changes.
+8. Update the table above with the endpoint and required scope.
 
 Style: one `use` per line (`imports_granularity = "Item"`), grouped at the top with no blank lines between, alphabetical re-exports, no comments unless the WHY is non-obvious. `cargo clippy --all-targets --all-features -- -D warnings` must be clean.
