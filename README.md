@@ -39,7 +39,7 @@ Prebuilt binaries for Linux (x86_64, musl), macOS (aarch64) and Windows (x86_64)
 teams auth login --client-id <client-id> --tenant <tenant-id>
 ```
 
-This prints a code and a URL; open the URL, enter the code and approve. `--tenant` defaults to `common`, which only works for multitenant apps, so pass it for a single-tenant app. The client ID and tenant can also come from `TEAMS_CLIENT_ID` and `TEAMS_TENANT_ID`; flags override environment variables, which override the config file.
+This prints a code and a URL; open the URL, enter the code and approve. `--tenant` defaults to `common`, which only works for multitenant apps, so pass it for a single-tenant app. The client ID and tenant can also come from `TEAMS_CLIENT_ID` and `TEAMS_TENANT_ID`; flags override environment variables, which override the config file. Empty environment variables are ignored.
 
 Login stores the client ID, tenant and tokens in the config file, so later commands need no flags. The access token is refreshed automatically. Run `teams auth status` to check the session and `teams auth logout` to clear the stored tokens.
 

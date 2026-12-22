@@ -3,6 +3,7 @@ use crate::oauth;
 use anyhow::Context;
 use anyhow::Result;
 use clap::Subcommand;
+use clap::builder::NonEmptyStringValueParser;
 use std::time::Duration;
 use std::time::Instant;
 use teams_api::TeamsClient;
@@ -16,16 +17,18 @@ pub enum AuthCommand {
     /// scopes and tokens to the config file; later commands refresh the access token
     /// automatically.
     ///
+    /// An empty `TEAMS_CLIENT_ID` or `TEAMS_TENANT_ID` counts as unset.
+    ///
     /// The default scopes include `ChannelMessage.Read.All`, which requires tenant admin
     /// consent. On tenants where it has not been granted, login fails with a hint showing the
     /// `--scope` value without it; `message list --channel` is then unavailable.
     #[command(after_long_help = format!("Default scopes:\n  {}", oauth::DEFAULT_SCOPES))]
     Login {
         /// Client ID of the Azure AD app registration (overrides config / `TEAMS_CLIENT_ID`)
-        #[arg(long)]
+        #[arg(long, value_parser = NonEmptyStringValueParser::new())]
         client_id: Option<String>,
         /// Tenant ID or domain (default: "common"; overrides config / `TEAMS_TENANT_ID`)
-        #[arg(long)]
+        #[arg(long, value_parser = NonEmptyStringValueParser::new())]
         tenant: Option<String>,
         /// Scopes to request instead of the defaults (space-separated); reused on token refresh until the next login
         #[arg(long)]
@@ -169,4 +172,20 @@ async fn status() -> Result<()> {
         ),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::cli::Cli;
+    use clap::Parser;
+    use clap::error::ErrorKind;
+
+    #[test]
+    fn login_rejects_empty_client_id_and_tenant() {
+        for flag in ["--client-id", "--tenant"] {
+            let err = Cli::try_parse_from(["teams", "auth", "login", flag, ""]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::InvalidValue, "{flag}");
+            assert!(Cli::try_parse_from(["teams", "auth", "login", flag, "value"]).is_ok());
+        }
+    }
 }

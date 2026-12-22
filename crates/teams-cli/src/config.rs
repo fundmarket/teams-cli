@@ -66,7 +66,7 @@ impl Config {
     }
 
     /// Sets the client ID and tenant to use for a login: flag, then environment, then the
-    /// saved value. `env` looks up an environment variable.
+    /// saved value. `env` looks up an environment variable; an empty one counts as unset.
     pub fn resolve_login(
         &mut self,
         client_id: Option<&str>,
@@ -167,7 +167,7 @@ impl Config {
 
 fn resolve(flag: Option<&str>, env: Option<String>, config: Option<&str>) -> Option<String> {
     flag.map(str::to_owned)
-        .or(env)
+        .or(env.filter(|value| !value.is_empty()))
         .or_else(|| config.map(str::to_owned))
 }
 
@@ -341,6 +341,26 @@ mod tests {
             .resolve_login(Some("client"), None, |_| None)
             .unwrap();
         assert_eq!(config.tenant.as_deref(), Some("common"));
+    }
+
+    #[test]
+    fn login_ignores_empty_environment_variables() {
+        let empty = |_: &str| Some(String::new());
+
+        let mut saved = Config {
+            client_id: Some("saved-client".to_owned()),
+            tenant: Some("saved-tenant".to_owned()),
+            ..Config::default()
+        };
+        saved.resolve_login(None, None, empty).unwrap();
+        assert_eq!(saved.client_id.as_deref(), Some("saved-client"));
+        assert_eq!(saved.tenant.as_deref(), Some("saved-tenant"));
+
+        let mut unsaved = Config::default();
+        let err = unsaved.resolve_login(None, None, empty).unwrap_err();
+        assert!(err.to_string().contains("client_id not set"), "{err}");
+        unsaved.resolve_login(Some("client"), None, empty).unwrap();
+        assert_eq!(unsaved.tenant.as_deref(), Some("common"));
     }
 
     #[cfg(unix)]
