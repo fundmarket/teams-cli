@@ -25,3 +25,6 @@ serde_json     = { workspace = true }
 teams-api      = { workspace = true }
 tokio          = { workspace = true }
 toml           = { workspace = true }
+
+[dev-dependencies]
+wiremock = { workspace = true }

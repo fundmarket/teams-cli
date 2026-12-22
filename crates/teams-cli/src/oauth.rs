@@ -5,33 +5,21 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::fmt;
 use std::time::Duration;
+use std::time::Instant;
 
+const BASE_URL: &str = "https://login.microsoftonline.com";
 pub const DEFAULT_TENANT: &str = "common";
 pub const DEFAULT_SCOPES: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All ChannelMessage.Send Chat.Read Chat.Create ChatMessage.Send";
 pub const ADMIN_CONSENT_SCOPE: &str = "ChannelMessage.Read.All";
 /// Entra error codes for missing user or admin consent. They only appear in the error
 /// description; the OAuth error code is a generic one such as `invalid_grant`.
 const CONSENT_ERROR_CODES: [&str; 2] = ["AADSTS65001", "AADSTS90094"];
-pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-
-pub fn device_code_url(tenant: &str) -> String {
-    format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode")
-}
-
-pub fn token_url(tenant: &str) -> String {
-    format!("https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token")
-}
+const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .context("failed to build HTTP client")
-}
+const SLOW_DOWN_STEP: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Deserialize)]
 pub struct DeviceCodeResponse {
@@ -107,37 +95,135 @@ async fn parse_response<T: DeserializeOwned>(response: reqwest::Response) -> Res
     serde_json::from_slice(&bytes).context("failed to parse login server response")
 }
 
-pub async fn request_device_code(
-    http: &reqwest::Client,
-    tenant: &str,
-    client_id: &str,
-    scope: &str,
-) -> Result<DeviceCodeResponse> {
-    let response = http
-        .post(device_code_url(tenant))
-        .form(&[("client_id", client_id), ("scope", scope)])
-        .send()
-        .await
-        .context("device code request failed")?;
-    parse_response(response).await
+/// The time source for login polling, replaceable in tests.
+pub trait Clock {
+    fn now(&self) -> Instant;
+    async fn sleep(&self, duration: Duration);
 }
 
-pub async fn poll_for_token(
-    http: &reqwest::Client,
-    tenant: &str,
-    client_id: &str,
-    device_code: &str,
-) -> Result<TokenResponse> {
-    let response = http
-        .post(token_url(tenant))
-        .form(&[
-            ("grant_type", DEVICE_CODE_GRANT),
-            ("client_id", client_id),
-            ("device_code", device_code),
-        ])
-        .send()
-        .await?;
-    parse_response(response).await
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    async fn sleep(&self, duration: Duration) {
+        tokio::time::sleep(duration).await;
+    }
+}
+
+pub struct OAuthClient {
+    http: reqwest::Client,
+    base_url: String,
+}
+
+impl OAuthClient {
+    pub fn new() -> Result<Self> {
+        Self::with_base_url(BASE_URL)
+    }
+
+    /// Refresh tokens are sent to `base_url`, so it must never come from a flag, the
+    /// environment or the config.
+    pub fn with_base_url(base_url: &str) -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .build()
+            .context("failed to build HTTP client")?;
+        Ok(Self {
+            http,
+            base_url: base_url.to_owned(),
+        })
+    }
+
+    fn url(&self, tenant: &str, endpoint: &str) -> String {
+        format!("{}/{tenant}/oauth2/v2.0/{endpoint}", self.base_url)
+    }
+
+    pub async fn request_device_code(
+        &self,
+        tenant: &str,
+        client_id: &str,
+        scope: &str,
+    ) -> Result<DeviceCodeResponse> {
+        let response = self
+            .http
+            .post(self.url(tenant, "devicecode"))
+            .form(&[("client_id", client_id), ("scope", scope)])
+            .send()
+            .await
+            .context("device code request failed")?;
+        parse_response(response).await
+    }
+
+    /// Polls until the user approves the login, the device code expires or the login fails.
+    pub async fn wait_for_token(
+        &self,
+        tenant: &str,
+        client_id: &str,
+        device: &DeviceCodeResponse,
+        clock: &impl Clock,
+    ) -> Result<TokenResponse> {
+        let deadline = clock.now() + Duration::from_secs(device.expires_in);
+        let mut interval = Duration::from_secs(device.interval.max(1));
+        loop {
+            clock.sleep(interval).await;
+            match self
+                .poll_for_token(tenant, client_id, &device.device_code)
+                .await
+            {
+                Ok(token) => return Ok(token),
+                Err(err) if is_pending(&err) || is_timeout(&err) || is_transient(&err) => {
+                    if clock.now() >= deadline {
+                        return Err(err.context("device code expired before login completed"));
+                    }
+                }
+                Err(err) if is_slow_down(&err) => interval += SLOW_DOWN_STEP,
+                Err(err) => return Err(err),
+            }
+        }
+    }
+
+    async fn poll_for_token(
+        &self,
+        tenant: &str,
+        client_id: &str,
+        device_code: &str,
+    ) -> Result<TokenResponse> {
+        let response = self
+            .http
+            .post(self.url(tenant, "token"))
+            .form(&[
+                ("grant_type", DEVICE_CODE_GRANT),
+                ("client_id", client_id),
+                ("device_code", device_code),
+            ])
+            .send()
+            .await?;
+        parse_response(response).await
+    }
+
+    pub async fn refresh_token(
+        &self,
+        tenant: &str,
+        client_id: &str,
+        refresh_token: &str,
+        scope: &str,
+    ) -> Result<TokenResponse> {
+        let response = self
+            .http
+            .post(self.url(tenant, "token"))
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", client_id),
+                ("refresh_token", refresh_token),
+                ("scope", scope),
+            ])
+            .send()
+            .await?;
+        parse_response(response).await.map_err(with_login_hint)
+    }
 }
 
 fn has_code(err: &anyhow::Error, code: &str) -> bool {
@@ -146,20 +232,20 @@ fn has_code(err: &anyhow::Error, code: &str) -> bool {
 }
 
 /// A server-side failure, which may clear up before the device code expires.
-pub fn is_transient(err: &anyhow::Error) -> bool {
+fn is_transient(err: &anyhow::Error) -> bool {
     err.downcast_ref::<OAuthError>()
         .is_some_and(|e| e.status.is_server_error())
 }
 
-pub fn is_pending(err: &anyhow::Error) -> bool {
+fn is_pending(err: &anyhow::Error) -> bool {
     has_code(err, "authorization_pending")
 }
 
-pub fn is_slow_down(err: &anyhow::Error) -> bool {
+fn is_slow_down(err: &anyhow::Error) -> bool {
     has_code(err, "slow_down")
 }
 
-pub fn is_timeout(err: &anyhow::Error) -> bool {
+fn is_timeout(err: &anyhow::Error) -> bool {
     err.chain().any(|e| {
         e.downcast_ref::<reqwest::Error>()
             .is_some_and(reqwest::Error::is_timeout)
@@ -199,26 +285,6 @@ fn is_consent_error(err: &anyhow::Error) -> bool {
         })
 }
 
-pub async fn refresh_token(
-    http: &reqwest::Client,
-    tenant: &str,
-    client_id: &str,
-    refresh_token: &str,
-    scope: &str,
-) -> Result<TokenResponse> {
-    let response = http
-        .post(token_url(tenant))
-        .form(&[
-            ("grant_type", "refresh_token"),
-            ("client_id", client_id),
-            ("refresh_token", refresh_token),
-            ("scope", scope),
-        ])
-        .send()
-        .await?;
-    parse_response(response).await.map_err(with_login_hint)
-}
-
 /// Adds a remedy when the refresh token was rejected, which only a new login can fix.
 fn with_login_hint(err: anyhow::Error) -> anyhow::Error {
     if has_code(&err, "invalid_grant") {
@@ -228,16 +294,161 @@ fn with_login_hint(err: anyhow::Error) -> anyhow::Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::DEFAULT_SCOPES;
-    use super::OAuthError;
-    use super::is_pending;
-    use super::is_slow_down;
-    use super::is_transient;
-    use super::with_consent_hint;
-    use super::with_login_hint;
-    use reqwest::StatusCode;
+pub mod tests {
+    use super::*;
     use serde_json::json;
+    use std::cell::Cell;
+    use std::cell::RefCell;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::body_string_contains;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    /// Advances only when slept on, and records each sleep in seconds.
+    pub struct FakeClock {
+        now: Cell<Instant>,
+        pub sleeps: RefCell<Vec<u64>>,
+    }
+
+    impl FakeClock {
+        pub fn new() -> Self {
+            Self {
+                now: Cell::new(Instant::now()),
+                sleeps: RefCell::default(),
+            }
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now(&self) -> Instant {
+            self.now.get()
+        }
+
+        async fn sleep(&self, duration: Duration) {
+            self.now.set(self.now.get() + duration);
+            self.sleeps.borrow_mut().push(duration.as_secs());
+        }
+    }
+
+    fn oauth_error(code: &str) -> ResponseTemplate {
+        ResponseTemplate::new(400).set_body_json(json!({"error": code}))
+    }
+
+    fn token() -> ResponseTemplate {
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"access_token": "access", "expires_in": 3600}))
+    }
+
+    /// Answers one poll per response in order, then keeps repeating the last one.
+    async fn polling_server(responses: Vec<ResponseTemplate>) -> MockServer {
+        let server = MockServer::start().await;
+        let last = responses.len() - 1;
+        for (i, response) in responses.into_iter().enumerate() {
+            let mock = Mock::given(method("POST"))
+                .and(path("/tenant/oauth2/v2.0/token"))
+                .and(body_string_contains("client_id=client"))
+                .and(body_string_contains("device_code=device"))
+                .respond_with(response);
+            let mock = if i < last {
+                mock.up_to_n_times(1)
+            } else {
+                mock
+            };
+            mock.mount(&server).await;
+        }
+        server
+    }
+
+    /// Polls with a 5 s interval and a device code that expires after 20 s.
+    async fn poll(oauth: &OAuthClient) -> (Result<TokenResponse>, Vec<u64>) {
+        let device = DeviceCodeResponse {
+            device_code: "device".to_owned(),
+            expires_in: 20,
+            interval: 5,
+            message: String::new(),
+        };
+        let clock = FakeClock::new();
+        let result = oauth
+            .wait_for_token("tenant", "client", &device, &clock)
+            .await;
+        (result, clock.sleeps.into_inner())
+    }
+
+    async fn poll_responses(responses: Vec<ResponseTemplate>) -> (Result<TokenResponse>, Vec<u64>) {
+        let server = polling_server(responses).await;
+        poll(&OAuthClient::with_base_url(&server.uri()).unwrap()).await
+    }
+
+    #[test]
+    fn default_client_uses_the_microsoft_login_host() {
+        assert_eq!(
+            OAuthClient::new().unwrap().url("common", "token"),
+            "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        );
+    }
+
+    #[tokio::test]
+    async fn polling_continues_while_pending_and_on_server_errors() {
+        let (result, sleeps) = poll_responses(vec![
+            oauth_error("authorization_pending"),
+            ResponseTemplate::new(502).set_body_string("<html>"),
+            token(),
+        ])
+        .await;
+        assert_eq!(result.unwrap().access_token, "access");
+        assert_eq!(sleeps, [5, 5, 5]);
+    }
+
+    #[tokio::test]
+    async fn slow_down_lengthens_the_interval_for_later_polls() {
+        let (result, sleeps) = poll_responses(vec![
+            oauth_error("slow_down"),
+            oauth_error("authorization_pending"),
+            token(),
+        ])
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(sleeps, [5, 10, 10]);
+    }
+
+    #[tokio::test]
+    async fn polling_continues_after_a_request_timeout() {
+        let server =
+            polling_server(vec![token().set_delay(Duration::from_secs(60)), token()]).await;
+        let oauth = OAuthClient {
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_millis(500))
+                .build()
+                .unwrap(),
+            base_url: server.uri(),
+        };
+        let (result, sleeps) = poll(&oauth).await;
+        assert!(result.is_ok());
+        assert_eq!(sleeps, [5, 5]);
+    }
+
+    #[tokio::test]
+    async fn polling_stops_when_the_device_code_expires() {
+        for response in [
+            oauth_error("authorization_pending"),
+            ResponseTemplate::new(503),
+        ] {
+            let (result, sleeps) = poll_responses(vec![response]).await;
+            let err = result.unwrap_err().to_string();
+            assert_eq!(err, "device code expired before login completed");
+            assert_eq!(sleeps, [5, 5, 5, 5]);
+        }
+    }
+
+    #[tokio::test]
+    async fn polling_stops_on_other_errors() {
+        let (result, sleeps) = poll_responses(vec![oauth_error("expired_token")]).await;
+        let err = result.unwrap_err().to_string();
+        assert_eq!(err, "login server returned 400: expired_token");
+        assert_eq!(sleeps, [5]);
+    }
 
     const HTML: &[u8] = b"<html><body>502 Bad Gateway</body></html>";
 

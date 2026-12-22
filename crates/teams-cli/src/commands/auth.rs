@@ -1,11 +1,13 @@
 use crate::config::Config;
 use crate::oauth;
+use crate::oauth::Clock;
+use crate::oauth::OAuthClient;
+use crate::oauth::SystemClock;
+use crate::oauth::TokenResponse;
 use anyhow::Context;
 use anyhow::Result;
 use clap::Subcommand;
 use clap::builder::NonEmptyStringValueParser;
-use std::time::Duration;
-use std::time::Instant;
 use teams_api::TeamsClient;
 
 #[derive(Debug, Subcommand)]
@@ -79,41 +81,8 @@ async fn login(
     config.resolve_login(cli_client_id, cli_tenant, |name| std::env::var(name).ok())?;
     config.scope = cli_scope.map(str::to_owned);
 
-    let tenant = config.tenant();
-    let client_id = config.client_id()?;
-    let scope = config.scope();
-
-    let http = oauth::http_client()?;
-    let device = oauth::request_device_code(&http, &tenant, &client_id, &scope)
-        .await
-        .map_err(|err| oauth::with_consent_hint(err, &scope))?;
-
-    eprintln!("{}", device.message);
-
-    let deadline = Instant::now() + Duration::from_secs(device.expires_in);
-    let mut interval = Duration::from_secs(device.interval.max(1));
-    let token = loop {
-        tokio::time::sleep(interval).await;
-        match oauth::poll_for_token(&http, &tenant, &client_id, &device.device_code).await {
-            Ok(token) => break token,
-            Err(err)
-                if oauth::is_pending(&err)
-                    || oauth::is_timeout(&err)
-                    || oauth::is_transient(&err) =>
-            {
-                if Instant::now() >= deadline {
-                    return Err(err.context("device code expired before login completed"));
-                }
-            }
-            Err(err) if oauth::is_slow_down(&err) => {
-                interval += Duration::from_secs(5);
-            }
-            Err(err) => return Err(oauth::with_consent_hint(err, &scope)),
-        }
-    };
-
-    config.apply_login(&token);
-    config.save()?;
+    let oauth = OAuthClient::new()?;
+    let token = authenticate(&mut config, &oauth, &SystemClock).await?;
 
     let client = TeamsClient::new(&token.access_token)?;
     let user = client.me().await.context("failed to verify credentials")?;
@@ -123,6 +92,33 @@ async fn login(
         user.user_principal_name.as_deref().unwrap_or("?")
     );
     Ok(())
+}
+
+/// Runs the device code flow with the settings in `config` and saves the new tokens to it.
+async fn authenticate(
+    config: &mut Config,
+    oauth: &OAuthClient,
+    clock: &impl Clock,
+) -> Result<TokenResponse> {
+    let tenant = config.tenant();
+    let client_id = config.client_id()?;
+    let scope = config.scope();
+
+    let device = oauth
+        .request_device_code(&tenant, &client_id, &scope)
+        .await
+        .map_err(|err| oauth::with_consent_hint(err, &scope))?;
+
+    eprintln!("{}", device.message);
+
+    let token = oauth
+        .wait_for_token(&tenant, &client_id, &device, clock)
+        .await
+        .map_err(|err| oauth::with_consent_hint(err, &scope))?;
+
+    config.apply_login(&token);
+    config.save()?;
+    Ok(token)
 }
 
 fn logout() -> Result<()> {
@@ -140,8 +136,8 @@ async fn status() -> Result<()> {
         return Ok(());
     }
 
-    let http = oauth::http_client()?;
-    let token = match config.resolve_access_token(&http).await {
+    let oauth = OAuthClient::new()?;
+    let token = match config.resolve_access_token(&oauth).await {
         Ok(t) => t,
         Err(err) => {
             eprintln!("Token present but unusable: {err:#}");
@@ -177,9 +173,92 @@ async fn status() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::cli::Cli;
+    use crate::oauth::tests::FakeClock;
     use clap::Parser;
     use clap::error::ErrorKind;
+    use serde_json::json;
+    use std::fs;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::body_string_contains;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
+
+    async fn mount(server: &MockServer, endpoint: &str, body: &str, response: ResponseTemplate) {
+        Mock::given(method("POST"))
+            .and(path(format!("/tenant/oauth2/v2.0/{endpoint}")))
+            .and(body_string_contains("client_id=client"))
+            .and(body_string_contains(body))
+            .respond_with(response)
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(server)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn login_waits_for_approval_and_saves_the_tokens() {
+        let server = MockServer::start().await;
+        let device = json!({
+            "device_code": "device",
+            "expires_in": 900,
+            "interval": 5,
+            "message": "enter the code",
+        });
+        let pending = json!({"error": "authorization_pending"});
+        let token = json!({
+            "access_token": "new-access",
+            "refresh_token": "new-refresh",
+            "expires_in": 3600,
+            "scope": "User.Read",
+        });
+        let ok = ResponseTemplate::new(200);
+        let bad_request = ResponseTemplate::new(400);
+        mount(
+            &server,
+            "devicecode",
+            "scope=User.Read",
+            ok.clone().set_body_json(device),
+        )
+        .await;
+        mount(
+            &server,
+            "token",
+            "device_code=device",
+            bad_request.set_body_json(pending),
+        )
+        .await;
+        mount(
+            &server,
+            "token",
+            "device_code=device",
+            ok.set_body_json(token),
+        )
+        .await;
+
+        let dir = std::env::temp_dir().join(format!("teams-cli-login-{}", std::process::id()));
+        let file = dir.join("config.toml");
+        let mut config = Config::load_from(file.clone()).unwrap();
+        config.tenant = Some("tenant".to_owned());
+        config.client_id = Some("client".to_owned());
+        config.scope = Some("User.Read".to_owned());
+        config.refresh_token = Some("old-refresh".to_owned());
+
+        let oauth = OAuthClient::with_base_url(&server.uri()).unwrap();
+        let clock = FakeClock::new();
+        authenticate(&mut config, &oauth, &clock).await.unwrap();
+
+        let saved = Config::load_from(file).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(*clock.sleeps.borrow(), [5, 5]);
+        assert_eq!(saved.client_id.as_deref(), Some("client"));
+        assert_eq!(saved.access_token.as_deref(), Some("new-access"));
+        assert_eq!(saved.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(saved.granted_scope.as_deref(), Some("User.Read"));
+    }
 
     #[test]
     fn login_rejects_empty_client_id_and_tenant() {

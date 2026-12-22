@@ -1465,6 +1465,7 @@ dependencies = [
  "teams-api",
  "tokio",
  "toml",
+ "wiremock",
 ]
 
 [[package]]

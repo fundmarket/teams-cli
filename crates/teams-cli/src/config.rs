@@ -1,4 +1,5 @@
 use crate::oauth;
+use crate::oauth::OAuthClient;
 use anyhow::Context;
 use anyhow::Result;
 use serde::Deserialize;
@@ -27,10 +28,13 @@ pub struct Config {
     pub expires_at: Option<u64>,
     pub scope: Option<String>,
     pub granted_scope: Option<String>,
+    /// The file this was loaded from, which `save` writes back to.
+    #[serde(skip)]
+    path: PathBuf,
 }
 
 impl Config {
-    fn path() -> Result<PathBuf> {
+    fn default_path() -> Result<PathBuf> {
         let dir = dirs::config_dir()
             .context("could not determine config directory")?
             .join(CONFIG_DIR);
@@ -38,28 +42,35 @@ impl Config {
     }
 
     pub fn load() -> Result<Self> {
-        let path = Self::path()?;
+        Self::load_from(Self::default_path()?)
+    }
+
+    pub fn load_from(path: PathBuf) -> Result<Self> {
         let content = match fs::read_to_string(&path) {
             Ok(content) => content,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    path,
+                    ..Self::default()
+                });
+            }
             Err(e) => {
                 return Err(e)
                     .with_context(|| format!("failed to read config at {}", path.display()));
             }
         };
         let config: Self = toml::from_str(&content).context("failed to parse config file")?;
-        Ok(config)
+        Ok(Self { path, ..config })
     }
 
     pub fn save(&self) -> Result<()> {
-        let path = Self::path()?;
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).with_context(|| {
                 format!("failed to create config directory {}", parent.display())
             })?;
         }
         let content = toml::to_string_pretty(self).context("failed to serialize config")?;
-        let target = fs::canonicalize(&path).unwrap_or(path);
+        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         write_private(&target, &content)
             .with_context(|| format!("failed to write config to {}", target.display()))?;
         Ok(())
@@ -115,7 +126,7 @@ impl Config {
         }
     }
 
-    pub async fn resolve_access_token(&mut self, http: &reqwest::Client) -> Result<String> {
+    pub async fn resolve_access_token(&mut self, oauth: &OAuthClient) -> Result<String> {
         let access = self
             .access_token
             .as_deref()
@@ -132,7 +143,9 @@ impl Config {
         let client_id = self.client_id()?;
         let scope = self.scope();
 
-        let token = oauth::refresh_token(http, &tenant, &client_id, &refresh, &scope).await?;
+        let token = oauth
+            .refresh_token(&tenant, &client_id, &refresh, &scope)
+            .await?;
         self.apply_token(&token);
         self.save()?;
         Ok(self
@@ -209,8 +222,16 @@ fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::Value;
+    use serde_json::json;
     #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
+    use wiremock::Mock;
+    use wiremock::MockServer;
+    use wiremock::ResponseTemplate;
+    use wiremock::matchers::body_string_contains;
+    use wiremock::matchers::method;
+    use wiremock::matchers::path;
 
     const NOW: u64 = 1_700_000_000;
 
@@ -282,6 +303,73 @@ mod tests {
         config.apply_login(&token);
         assert_eq!(config.refresh_token, None);
         assert_eq!(config.access_token.as_deref(), Some("new"));
+    }
+
+    /// Refreshes an expired token against a server returning `response`, and returns the
+    /// config as saved on disk.
+    async fn refresh(name: &str, response: Value) -> Config {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/tenant/oauth2/v2.0/token"))
+            .and(body_string_contains("grant_type=refresh_token"))
+            .and(body_string_contains("client_id=client"))
+            .and(body_string_contains("refresh_token=old-refresh"))
+            .and(body_string_contains("scope=User.Read"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let dir = std::env::temp_dir().join(format!("teams-cli-{name}-{}", std::process::id()));
+        let file = dir.join("config.toml");
+        let mut config = Config {
+            tenant: Some("tenant".to_owned()),
+            client_id: Some("client".to_owned()),
+            access_token: Some("old-access".to_owned()),
+            refresh_token: Some("old-refresh".to_owned()),
+            expires_at: Some(1),
+            scope: Some("User.Read".to_owned()),
+            ..Config::load_from(file.clone()).unwrap()
+        };
+        let oauth = OAuthClient::with_base_url(&server.uri()).unwrap();
+        for _ in 0..2 {
+            let access = config.resolve_access_token(&oauth).await.unwrap();
+            assert_eq!(access, "new-access");
+        }
+
+        let saved = Config::load_from(file).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        saved
+    }
+
+    #[tokio::test]
+    async fn refresh_saves_the_new_tokens() {
+        let before = now_secs();
+        let saved = refresh(
+            "refresh-rotated",
+            json!({
+                "access_token": "new-access",
+                "refresh_token": "new-refresh",
+                "expires_in": 3600,
+                "scope": "User.Read",
+            }),
+        )
+        .await;
+        assert_eq!(saved.access_token.as_deref(), Some("new-access"));
+        assert_eq!(saved.refresh_token.as_deref(), Some("new-refresh"));
+        assert_eq!(saved.granted_scope.as_deref(), Some("User.Read"));
+        assert!(saved.expires_at.unwrap() >= before + 3600);
+    }
+
+    #[tokio::test]
+    async fn refresh_without_a_new_refresh_token_keeps_the_old_one() {
+        let saved = refresh(
+            "refresh-kept",
+            json!({"access_token": "new-access", "expires_in": 3600}),
+        )
+        .await;
+        assert_eq!(saved.access_token.as_deref(), Some("new-access"));
+        assert_eq!(saved.refresh_token.as_deref(), Some("old-refresh"));
     }
 
     #[test]

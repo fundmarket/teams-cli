@@ -9,6 +9,7 @@ mod version;
 use crate::cli::Cli;
 use crate::cli::Command;
 use crate::config::Config;
+use crate::oauth::OAuthClient;
 use anyhow::Result;
 use anyhow::bail;
 use clap::Parser;
@@ -31,8 +32,8 @@ async fn main() -> Result<()> {
     }
 
     let mut config = Config::load()?;
-    let http = oauth::http_client()?;
-    let access_token = config.resolve_access_token(&http).await?;
+    let oauth = OAuthClient::new()?;
+    let access_token = config.resolve_access_token(&oauth).await?;
     let client = TeamsClient::new(&access_token)?;
 
     match &cli.command {
