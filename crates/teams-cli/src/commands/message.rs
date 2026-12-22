@@ -33,10 +33,11 @@ pub enum MessageCommand {
     /// List messages in a channel or chat
     ///
     /// Prints a JSON array of messages with `id`, `messageType`, `createdDateTime`,
-    /// `lastModifiedDateTime`, `deletedDateTime`, `replyToId`, `subject`, `from` (`user` or
-    /// `application`, each with `id` and `displayName`), `body` (`content` and
-    /// `contentType`), `attachments` and `mentions`. Without `--all`, only the first page
-    /// is returned.
+    /// `lastModifiedDateTime`, `deletedDateTime`, `chatId` (chat messages),
+    /// `channelIdentity` (channel messages, with `teamId` and `channelId`), `replyToId`,
+    /// `subject`, `from` (`user` or `application`, each with `id` and `displayName`), `body`
+    /// (`content` and `contentType`), `attachments` and `mentions`. Without `--all`, only the
+    /// first page is returned.
     ///
     /// With `--channel`, only the messages that start a thread are returned. Replies to them
     /// are not included, even with `--all`.
