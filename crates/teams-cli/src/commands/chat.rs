@@ -11,8 +11,8 @@ const CHAT_LIST_EXAMPLES: &str = r#"Examples:
 teams chat list --type oneOnOne --all \
   | jq -r '.[] | select(.members[].displayName == "Bob Smith") | .id' | head -1
 
-# Recently active group chats with their topics
-teams chat list --type group --top 10 | jq -r '.[] | "\(.lastUpdatedDateTime) \(.topic // "")"'"#;
+# The 10 group chats with the most recent messages, with their topics
+teams chat list --type group --top 10 | jq -r '.[] | "\(.id) \(.topic // "")"'"#;
 
 const CHAT_CREATE_EXAMPLES: &str = r#"Examples:
 # 1:1 chat with a user; returns the existing chat if there is one
@@ -66,6 +66,9 @@ pub enum ChatCommand {
     /// `createdDateTime`, `lastUpdatedDateTime` and `members`. Each member has `id`,
     /// `displayName`, `email`, `userId`, `tenantId` and `roles`. Without `--all`, only the
     /// first page is returned. Requires the `Chat.Read` scope.
+    ///
+    /// Chats are ordered by their last message, newest first. `lastUpdatedDateTime` is when
+    /// the chat was renamed or its members last changed, not when the last message was sent.
     ///
     /// Graph returns at most 25 members when listing chats, so `members` can be incomplete.
     /// Nothing in the output marks this.

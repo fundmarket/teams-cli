@@ -145,7 +145,10 @@ impl TeamsClient {
         chat_type: Option<&str>,
         top: Option<u32>,
     ) -> Result<Page<Chat>, Error> {
-        let mut params: Vec<String> = vec!["$expand=members".to_owned()];
+        let mut params: Vec<String> = vec![
+            "$expand=members".to_owned(),
+            "$orderby=lastMessagePreview/createdDateTime%20desc".to_owned(),
+        ];
         if let Some(t) = chat_type {
             params.push(format!("$filter=chatType%20eq%20'{t}'"));
         }
@@ -271,6 +274,8 @@ mod tests {
     use wiremock::matchers::header;
     use wiremock::matchers::method;
     use wiremock::matchers::path;
+    use wiremock::matchers::query_param;
+    use wiremock::matchers::query_param_is_missing;
 
     #[test]
     fn new_rejects_token_with_invalid_header_characters() {
@@ -420,6 +425,49 @@ mod tests {
             .map(|channel| channel.id)
             .collect();
         assert_eq!(ids, ["1", "2"]);
+    }
+
+    #[tokio::test]
+    async fn chats_are_ordered_by_last_message() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/chats"))
+            .and(query_param("$expand", "members"))
+            .and(query_param(
+                "$orderby",
+                "lastMessagePreview/createdDateTime desc",
+            ))
+            .and(query_param_is_missing("$filter"))
+            .and(query_param_is_missing("$top"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        mock_client(&server).chats(None, None).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chats_combine_ordering_with_filter_and_top() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/chats"))
+            .and(query_param("$expand", "members"))
+            .and(query_param(
+                "$orderby",
+                "lastMessagePreview/createdDateTime desc",
+            ))
+            .and(query_param("$filter", "chatType eq 'group'"))
+            .and(query_param("$top", "10"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": [] })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        mock_client(&server)
+            .chats(Some("group"), Some(10))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
