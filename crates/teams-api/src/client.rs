@@ -395,6 +395,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn joined_teams_pages_are_collected() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me/joinedTeams"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{ "id": "1" }],
+                "@odata.nextLink": format!("{}/page2", server.uri()),
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page2"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "value": [{ "id": "2" }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = mock_client(&server);
+        let first = client.joined_teams().await.unwrap();
+        let ids: Vec<String> = client
+            .collect_pages(first)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|team| team.id)
+            .collect();
+        assert_eq!(ids, ["1", "2"]);
+    }
+
+    #[tokio::test]
     async fn channels_pages_are_collected() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))

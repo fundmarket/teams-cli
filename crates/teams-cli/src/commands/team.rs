@@ -8,8 +8,8 @@ pub enum TeamCommand {
     /// List teams the authenticated user is a member of
     ///
     /// Prints a JSON array of teams with `id`, `displayName`, `description` and
-    /// `visibility`. Requires the `Team.ReadBasic.All` scope (`User.Read` suffices on most
-    /// tenants).
+    /// `visibility`. All pages are followed. Requires the `Team.ReadBasic.All` scope
+    /// (`User.Read` suffices on most tenants).
     List,
     /// Get a single team by ID
     ///
@@ -33,7 +33,7 @@ pub async fn run(command: &TeamCommand, client: &TeamsClient) -> Result<()> {
     match command {
         TeamCommand::List => {
             let page = client.joined_teams().await?;
-            print_json(&page.value)?;
+            print_json(&client.collect_pages(page).await?)?;
         }
         TeamCommand::Get { id } => {
             let team = client.team(id).await?;
