@@ -147,7 +147,7 @@ async fn status() -> Result<()> {
     let token = match config.resolve_access_token(&http).await {
         Ok(t) => t,
         Err(err) => {
-            eprintln!("Token present but unusable: {err}");
+            eprintln!("Token present but unusable: {err:#}");
             return Ok(());
         }
     };
