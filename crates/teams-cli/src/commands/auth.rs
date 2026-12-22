@@ -21,7 +21,8 @@ pub enum AuthCommand {
     ///
     /// The default scopes include `ChannelMessage.Read.All`, which requires tenant admin
     /// consent. On tenants where it has not been granted, login fails with a hint showing the
-    /// `--scope` value without it; `message list --channel` is then unavailable.
+    /// `--scope` value without it; `message list --channel` is then unavailable. If there is
+    /// no smaller set to suggest, the hint asks for a tenant admin's approval instead.
     #[command(after_long_help = format!("Default scopes:\n  {}", oauth::DEFAULT_SCOPES))]
     Login {
         /// Client ID of the Azure AD app registration (overrides config / `TEAMS_CLIENT_ID`)

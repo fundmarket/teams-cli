@@ -9,6 +9,9 @@ use std::time::Duration;
 pub const DEFAULT_TENANT: &str = "common";
 pub const DEFAULT_SCOPES: &str = "offline_access User.Read Team.ReadBasic.All Channel.ReadBasic.All ChannelMessage.Read.All ChannelMessage.Send Chat.Read Chat.Create ChatMessage.Send";
 pub const ADMIN_CONSENT_SCOPE: &str = "ChannelMessage.Read.All";
+/// Entra error codes for missing user or admin consent. They only appear in the error
+/// description; the OAuth error code is a generic one such as `invalid_grant`.
+const CONSENT_ERROR_CODES: [&str; 2] = ["AADSTS65001", "AADSTS90094"];
 pub const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 pub fn device_code_url(tenant: &str) -> String {
@@ -163,17 +166,22 @@ pub fn is_timeout(err: &anyhow::Error) -> bool {
     })
 }
 
-/// Adds a remedy to errors caused by scopes the tenant has not consented to,
-/// typically `ADMIN_CONSENT_SCOPE`, which only a tenant admin can grant.
+/// Adds a remedy to errors caused by scopes the tenant has not consented to: dropping
+/// `ADMIN_CONSENT_SCOPE` if that leaves any scopes, else approval by a tenant admin.
 pub fn with_consent_hint(err: anyhow::Error, scope: &str) -> anyhow::Error {
     if !is_consent_error(&err) {
         return err;
     }
-    let reduced = scope
+    let (admin, rest): (Vec<_>, Vec<_>) = scope
         .split_whitespace()
-        .filter(|s| !s.eq_ignore_ascii_case(ADMIN_CONSENT_SCOPE))
-        .collect::<Vec<_>>()
-        .join(" ");
+        .partition(|s| s.eq_ignore_ascii_case(ADMIN_CONSENT_SCOPE));
+    if admin.is_empty() || rest.is_empty() {
+        return err.context(format!(
+            "consent has not been granted for the requested scopes; a tenant admin needs to \
+             approve them: {scope}"
+        ));
+    }
+    let reduced = rest.join(" ");
     err.context(format!(
         "consent has not been granted for the requested scopes; {ADMIN_CONSENT_SCOPE} requires \
          tenant admin consent, so ask an admin to grant it or log in without it: \
@@ -182,12 +190,13 @@ pub fn with_consent_hint(err: anyhow::Error, scope: &str) -> anyhow::Error {
 }
 
 fn is_consent_error(err: &anyhow::Error) -> bool {
-    err.chain().any(|e| {
-        let message = e.to_string().to_ascii_lowercase();
-        message.contains("consent")
-            || message.contains("aadsts65001")
-            || message.contains("aadsts90094")
-    })
+    err.downcast_ref::<OAuthError>()
+        .and_then(|e| e.description.as_deref())
+        .is_some_and(|description| {
+            CONSENT_ERROR_CODES
+                .iter()
+                .any(|code| description.contains(code))
+        })
 }
 
 pub async fn refresh_token(
@@ -227,8 +236,8 @@ mod tests {
     use super::is_transient;
     use super::with_consent_hint;
     use super::with_login_hint;
-    use anyhow::anyhow;
     use reqwest::StatusCode;
+    use serde_json::json;
 
     const HTML: &[u8] = b"<html><body>502 Bad Gateway</body></html>";
 
@@ -309,22 +318,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn consent_errors_suggest_scopes_without_admin_consent() {
-        let err = anyhow!(
-            "invalid_grant: AADSTS65001: The user or administrator has not consented to use the application"
-        );
-        let hinted =
-            with_consent_hint(err, "User.Read ChannelMessage.Read.All Chat.Read").to_string();
-        assert!(hinted.contains("--scope \"User.Read Chat.Read\""));
+    fn hint(description: &str, scope: &str) -> String {
+        let body = json!({"error": "invalid_grant", "error_description": description});
+        let err = error(StatusCode::BAD_REQUEST, body.to_string().as_bytes());
+        with_consent_hint(err, scope).to_string()
     }
 
     #[test]
-    fn other_errors_are_unchanged() {
-        let err = anyhow!("expired_token: AADSTS70020: The provided value is expired");
+    fn consent_errors_suggest_scopes_without_admin_consent() {
+        for code in ["AADSTS65001", "AADSTS90094"] {
+            let hinted = hint(
+                &format!("{code}: denied"),
+                "User.Read ChannelMessage.Read.All Chat.Read",
+            );
+            assert!(
+                hinted.contains("--scope \"User.Read Chat.Read\""),
+                "{hinted}"
+            );
+        }
+    }
+
+    #[test]
+    fn consent_errors_without_a_smaller_scope_set_ask_for_admin_approval() {
+        for scope in ["User.Read Chat.Read", "ChannelMessage.Read.All"] {
+            let hinted = hint("AADSTS65001: denied", scope);
+            assert!(
+                hinted.ends_with(&format!("a tenant admin needs to approve them: {scope}")),
+                "{hinted}"
+            );
+            assert!(!hinted.contains("--scope"), "{hinted}");
+        }
+    }
+
+    #[test]
+    fn unrelated_errors_that_mention_consent_are_unchanged() {
         assert_eq!(
-            with_consent_hint(err, DEFAULT_SCOPES).to_string(),
-            "expired_token: AADSTS70020: The provided value is expired"
+            hint("AADSTS50105: consent is not the problem", DEFAULT_SCOPES),
+            "login server returned 400: invalid_grant: AADSTS50105: consent is not the problem"
         );
     }
 }
