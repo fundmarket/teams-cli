@@ -27,8 +27,7 @@ async fn main() -> Result<()> {
     }
 
     if let Command::Version = &cli.command {
-        println!("{}", version::text());
-        return Ok(());
+        return output::print_line(version::text());
     }
 
     let mut config = Config::load()?;
