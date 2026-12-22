@@ -4,6 +4,7 @@ mod config;
 mod oauth;
 mod output;
 mod readonly;
+mod version;
 
 use crate::cli::Cli;
 use crate::cli::Command;
@@ -12,15 +13,6 @@ use anyhow::Result;
 use anyhow::bail;
 use clap::Parser;
 use teams_api::TeamsClient;
-
-/// Release version, set from the tag name in tag builds; `dev` otherwise.
-const VERSION: &str = match option_env!("BUILD_VERSION") {
-    Some(version) if !version.is_empty() => version,
-    _ => "dev",
-};
-
-/// Git commit hash this binary was built from, set by `build.rs`.
-const GIT_HASH: &str = env!("BUILD_GIT_HASH");
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -35,7 +27,7 @@ async fn main() -> Result<()> {
     }
 
     if let Command::Version = &cli.command {
-        println!("{VERSION} ({GIT_HASH})");
+        println!("{}", version::text());
         return Ok(());
     }
 

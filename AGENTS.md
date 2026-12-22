@@ -22,7 +22,8 @@ The following is an overview of the contents of this workspace. Make sure to upd
   - `src/types/` — one module per resource: `user`, `team`, `channel`, `chat`, `member`, `message` (`message.rs` also holds the nested `ChannelIdentity`, `MessageFrom`, `Identity`, `MessageBody`, `MessageAttachment`, `MessageMention`, `MessageMentioned`, `ConversationIdentity`)
 - `crates/teams-cli/` — the `teams` binary (Clap-derived)
   - `build.rs` — embeds the git commit hash as `BUILD_GIT_HASH`; reruns when `HEAD`, the current branch ref or `packed-refs` changes (worktree-aware)
-  - `src/main.rs` — dispatch, `version` output (`BUILD_VERSION` from the tag in release builds, else `dev`) + `TEAMS_READONLY` write gate
+  - `src/main.rs` — dispatch + `TEAMS_READONLY` write gate
+  - `src/version.rs` — version text shared by `teams version` and `--version` / `-V` (`BUILD_VERSION` from the tag in release builds, else `dev`, plus the git hash)
   - `src/cli.rs` — top-level `Cli` / `Command` enum and the top-level long help (`AFTER_LONG_HELP`: output format, IDs, environment, config paths, errors); `Command::is_write()` classifies write commands
   - `src/config.rs` — TOML config in `dirs::config_dir()/teams-cli/config.toml`, written atomically (temp file + rename) with mode 0600 on Unix; refreshes the access token on demand when <60 s remain, with the saved client ID and tenant
   - `src/oauth.rs` — device-code request + token poll + refresh against `login.microsoftonline.com`; `auth login` keeps polling on `authorization_pending`, request timeouts and any 5xx (`is_transient`) until the device code expires, and stops on other errors (non-JSON 4xx bodies are reported with their status); `http_client()` builds the shared OAuth client (10 s connect / 30 s request timeouts); `with_consent_hint` adds a remedy to consent errors
@@ -42,7 +43,7 @@ Run `mise fix` after a round of changes.
 
 | Command | HTTP | Graph endpoint | Required delegated scope |
 |---|---|---|---|
-| `version` | — | — (prints the release version or `dev` and the git hash) | — |
+| `version` (also `--version`, `-V`) | — | — (prints the release version or `dev` and the git hash) | — |
 | `auth login [--client-id <id>] [--tenant <tenant>] [--scope <scopes>]` | POST, then GET | `login.microsoftonline.com/{tenant}/oauth2/v2.0/devicecode` + `/token` (not Graph), then `/me` to verify | `User.Read` |
 | `auth logout` | — | — (clears stored tokens) | — |
 | `auth status` | GET | `/me` (after a `/token` refresh if needed; also prints the granted scopes) | `User.Read` |

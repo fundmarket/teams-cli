@@ -3,6 +3,7 @@ use crate::commands::channel::ChannelCommand;
 use crate::commands::chat::ChatCommand;
 use crate::commands::message::MessageCommand;
 use crate::commands::team::TeamCommand;
+use crate::version;
 use clap::Parser;
 use clap::Subcommand;
 
@@ -41,6 +42,7 @@ Errors:
 #[command(
     name = "teams",
     about = "CLI for the Microsoft Teams API",
+    version = version::text(),
     after_long_help = AFTER_LONG_HELP
 )]
 pub struct Cli {
@@ -101,8 +103,10 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::Cli;
+    use crate::version;
     use clap::CommandFactory;
     use clap::Parser;
+    use clap::error::ErrorKind;
 
     fn is_write(args: &[&str]) -> bool {
         let cli =
@@ -113,6 +117,15 @@ mod tests {
     #[test]
     fn command_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn version_flags_print_the_version_text() {
+        for flag in ["--version", "-V"] {
+            let output = Cli::try_parse_from(["teams", flag]).unwrap_err();
+            assert_eq!(output.kind(), ErrorKind::DisplayVersion);
+            assert_eq!(output.to_string(), format!("teams {}\n", version::text()));
+        }
     }
 
     #[test]
