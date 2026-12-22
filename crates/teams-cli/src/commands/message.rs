@@ -60,14 +60,26 @@ pub enum MessageCommand {
 }
 
 #[derive(Debug, Args)]
-#[command(group = clap::ArgGroup::new("target").required(true).args(["channel", "chat"]))]
-pub struct ListArgs {
+#[group(id = "target", required = true, multiple = false)]
+pub struct TargetArgs {
     /// Channel target as `<team-id>:<channel-id>`
-    #[arg(long, value_name = "TEAM_ID:CHANNEL_ID")]
-    pub channel: Option<String>,
+    #[arg(long, value_name = "TEAM_ID:CHANNEL_ID", value_parser = parse_channel_target)]
+    pub channel: Option<ChannelTarget>,
     /// Chat target as `<chat-id>`
     #[arg(long, value_name = "CHAT_ID")]
     pub chat: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelTarget {
+    pub team_id: String,
+    pub channel_id: String,
+}
+
+#[derive(Debug, Args)]
+pub struct ListArgs {
+    #[command(flatten)]
+    pub target: TargetArgs,
     /// Maximum number of messages per page (Graph $top)
     #[arg(long)]
     pub top: Option<u32>,
@@ -77,16 +89,11 @@ pub struct ListArgs {
 }
 
 #[derive(Debug, Args)]
-#[command(group = clap::ArgGroup::new("target").required(true).args(["channel", "chat"]))]
 #[command(group = clap::ArgGroup::new("source").required(true).args(["text", "stdin"]))]
 #[command(group = clap::ArgGroup::new("format").args(["html", "markdown"]))]
 pub struct SendArgs {
-    /// Channel target as `<team-id>:<channel-id>`
-    #[arg(long, value_name = "TEAM_ID:CHANNEL_ID")]
-    pub channel: Option<String>,
-    /// Chat target as `<chat-id>`
-    #[arg(long, value_name = "CHAT_ID")]
-    pub chat: Option<String>,
+    #[command(flatten)]
+    pub target: TargetArgs,
     /// Message body as a literal string
     #[arg(long)]
     pub text: Option<String>,
@@ -136,12 +143,16 @@ async fn send(args: &SendArgs, client: &TeamsClient) -> Result<()> {
         (raw, "text")
     };
 
-    let message = if let Some(spec) = &args.channel {
-        let (team_id, channel_id) = parse_channel_spec(spec)?;
+    let message = if let Some(channel) = &args.target.channel {
         client
-            .send_channel_message(team_id, channel_id, &content, content_type)
+            .send_channel_message(
+                &channel.team_id,
+                &channel.channel_id,
+                &content,
+                content_type,
+            )
             .await?
-    } else if let Some(chat_id) = &args.chat {
+    } else if let Some(chat_id) = &args.target.chat {
         client
             .send_chat_message(chat_id, &content, content_type)
             .await?
@@ -154,12 +165,11 @@ async fn send(args: &SendArgs, client: &TeamsClient) -> Result<()> {
 }
 
 async fn list(args: &ListArgs, client: &TeamsClient) -> Result<()> {
-    let page = if let Some(spec) = &args.channel {
-        let (team_id, channel_id) = parse_channel_spec(spec)?;
+    let page = if let Some(channel) = &args.target.channel {
         client
-            .channel_messages(team_id, channel_id, args.top)
+            .channel_messages(&channel.team_id, &channel.channel_id, args.top)
             .await?
-    } else if let Some(chat_id) = &args.chat {
+    } else if let Some(chat_id) = &args.target.chat {
         client.chat_messages(chat_id, args.top).await?
     } else {
         bail!("internal: clap should have required --channel or --chat");
@@ -185,14 +195,17 @@ fn markdown_to_html(input: &str) -> String {
     buf
 }
 
-fn parse_channel_spec(spec: &str) -> Result<(&str, &str)> {
-    let (team, channel) = spec
+fn parse_channel_target(value: &str) -> Result<ChannelTarget> {
+    let (team_id, channel_id) = value
         .split_once(':')
-        .context("--channel must be `<team-id>:<channel-id>`")?;
-    if team.is_empty() || channel.is_empty() {
-        bail!("--channel must be `<team-id>:<channel-id>` with non-empty IDs");
+        .context("must be `<team-id>:<channel-id>`")?;
+    if team_id.is_empty() || channel_id.is_empty() {
+        bail!("must be `<team-id>:<channel-id>` with non-empty IDs");
     }
-    Ok((team, channel))
+    Ok(ChannelTarget {
+        team_id: team_id.to_owned(),
+        channel_id: channel_id.to_owned(),
+    })
 }
 
 #[cfg(test)]
@@ -200,26 +213,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_channel_spec_splits_at_first_colon() {
+    fn parse_channel_target_splits_at_first_colon() {
         let spec = "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b:19:abc123@thread.tacv2";
         assert_eq!(
-            parse_channel_spec(spec).unwrap(),
-            (
-                "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b",
-                "19:abc123@thread.tacv2"
-            )
+            parse_channel_target(spec).unwrap(),
+            ChannelTarget {
+                team_id: "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b".to_owned(),
+                channel_id: "19:abc123@thread.tacv2".to_owned(),
+            }
         );
     }
 
     #[test]
-    fn parse_channel_spec_requires_colon() {
-        assert!(parse_channel_spec("4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b").is_err());
+    fn parse_channel_target_requires_colon() {
+        assert!(parse_channel_target("4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b").is_err());
     }
 
     #[test]
-    fn parse_channel_spec_rejects_empty_ids() {
+    fn parse_channel_target_rejects_empty_ids() {
         for spec in [":19:abc@thread.tacv2", "team:", ":"] {
-            assert!(parse_channel_spec(spec).is_err(), "{spec:?}");
+            assert!(parse_channel_target(spec).is_err(), "{spec:?}");
         }
     }
 }

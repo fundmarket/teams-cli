@@ -148,6 +148,41 @@ mod tests {
     }
 
     #[test]
+    fn message_commands_reject_a_malformed_channel() {
+        for channel in ["", "team", "team:", ":19:abc@thread.tacv2"] {
+            for command in [
+                &["teams", "message", "list"][..],
+                &["teams", "message", "send", "--stdin"][..],
+            ] {
+                let args = command.iter().copied().chain(["--channel", channel]);
+                let error = Cli::try_parse_from(args).unwrap_err();
+                assert_eq!(
+                    error.kind(),
+                    ErrorKind::ValueValidation,
+                    "{command:?} {channel:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn message_commands_require_exactly_one_target() {
+        for command in [
+            &["teams", "message", "list"][..],
+            &["teams", "message", "send", "--stdin"][..],
+        ] {
+            let parse =
+                |target: &[&str]| Cli::try_parse_from(command.iter().chain(target).copied());
+            let missing = parse(&[]).unwrap_err();
+            assert_eq!(missing.kind(), ErrorKind::MissingRequiredArgument);
+            let both = parse(&["--channel", "t:c", "--chat", "c"]).unwrap_err();
+            assert_eq!(both.kind(), ErrorKind::ArgumentConflict);
+            assert!(parse(&["--channel", "t:c"]).is_ok());
+            assert!(parse(&["--chat", "c"]).is_ok());
+        }
+    }
+
+    #[test]
     fn chat_create_rejects_meeting_type() {
         let parse = |args: &[&str]| {
             Cli::try_parse_from(std::iter::once("teams").chain(args.iter().copied()))
