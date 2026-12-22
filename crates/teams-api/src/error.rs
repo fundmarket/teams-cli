@@ -19,7 +19,7 @@ impl std::fmt::Display for GraphErrorBody {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("HTTP error: {0}")]
+    #[error(transparent)]
     Http(#[from] reqwest::Error),
 
     #[error("Graph error ({status}): {body}")]
@@ -39,7 +39,7 @@ pub enum Error {
     #[error("refusing to send the access token to {0}: origin differs from the Graph base URL")]
     UntrustedUrl(String),
 
-    #[error("JSON deserialization error: {0}")]
+    #[error("failed to parse the Graph response")]
     Deserialize(#[from] serde_json::Error),
 }
 
@@ -61,6 +61,39 @@ impl Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::TeamsClient;
+    use crate::types::User;
+
+    fn chain(error: &Error) -> Vec<String> {
+        std::iter::successors(Some(error as &dyn std::error::Error), |error| {
+            error.source()
+        })
+        .map(ToString::to_string)
+        .collect()
+    }
+
+    fn assert_each_cause_appears_once(chain: &[String]) {
+        assert!(chain.len() > 1, "{chain:?}");
+        let formatted = chain.join(": ");
+        for message in chain {
+            assert_eq!(formatted.matches(message).count(), 1, "{formatted}");
+        }
+    }
+
+    #[tokio::test]
+    async fn http_error_does_not_repeat_its_cause() {
+        let client = TeamsClient::with_base_url("token", "http://127.0.0.1:1").unwrap();
+        let error = client.me().await.unwrap_err();
+        assert!(matches!(error, Error::Http(_)));
+        assert_each_cause_appears_once(&chain(&error));
+    }
+
+    #[test]
+    fn deserialize_error_does_not_repeat_its_cause() {
+        let error = Error::from(serde_json::from_str::<User>("[]").unwrap_err());
+        assert!(matches!(error, Error::Deserialize(_)));
+        assert_each_cause_appears_once(&chain(&error));
+    }
 
     #[test]
     fn from_response_body_parses_graph_error_envelope() {

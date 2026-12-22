@@ -163,7 +163,10 @@ async fn status() -> Result<()> {
                 eprintln!("Granted scopes: {granted}");
             }
         }
-        Err(e) => eprintln!("Token is set but failed to authenticate: {e}"),
+        Err(err) => eprintln!(
+            "Token is set but failed to authenticate: {:#}",
+            anyhow::Error::from(err)
+        ),
     }
     Ok(())
 }

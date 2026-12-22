@@ -30,6 +30,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
   - `src/oauth.rs` — device-code request + token poll + refresh against `login.microsoftonline.com`; `auth login` keeps polling on `authorization_pending`, request timeouts and any 5xx (`is_transient`) until the device code expires, and stops on other errors (non-JSON 4xx bodies are reported with their status); `http_client()` builds the shared OAuth client (10 s connect / 30 s request timeouts); `with_consent_hint` adds a remedy to consent errors
   - `src/output.rs`, `src/readonly.rs` — `print_json` and `print_line` (use these for all stdout output, not `println!`: a closed stdout counts as success, other write errors are returned), `TEAMS_READONLY` env parser
   - `src/commands/` — one module per subcommand: `auth`, `me`, `team`, `channel`, `chat`, `message`
+  - `tests/error_chain.rs` — runs the binary against a temporary config directory and an unreachable proxy (Unix only) to check that `auth status` and failed commands print each cause of an HTTP error once
   - `tests/token_refresh.rs` — runs the binary against a temporary config directory (Unix only) to check that refreshes ignore `TEAMS_CLIENT_ID` / `TEAMS_TENANT_ID`
   - `tests/closed_stdout.rs` — runs the binary with a closed stdout to check that it exits with code 0 and prints no panic message
 
