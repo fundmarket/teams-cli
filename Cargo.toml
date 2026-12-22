@@ -13,7 +13,7 @@ rust-version = "1.100"
 teams-api = { path = "crates/teams-api" }
 
 anyhow         = "1"
-clap           = { version = "4", features = ["derive", "env"] }
+clap           = { version = "4", features = ["derive"] }
 dirs           = "7"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest        = { version = "0.13", default-features = false, features = ["form", "json", "rustls"] }
