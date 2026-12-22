@@ -39,11 +39,14 @@ impl Config {
 
     pub fn load() -> Result<Self> {
         let path = Self::path()?;
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let content = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config at {}", path.display()))?;
+        let content = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| format!("failed to read config at {}", path.display()));
+            }
+        };
         let config: Self = toml::from_str(&content).context("failed to parse config file")?;
         Ok(config)
     }
