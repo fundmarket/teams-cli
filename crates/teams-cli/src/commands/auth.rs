@@ -72,18 +72,11 @@ async fn login(
 ) -> Result<()> {
     let mut config = Config::load()?;
 
-    if let Some(id) = cli_client_id {
-        config.client_id = Some(id.to_owned());
-    }
-    if let Some(t) = cli_tenant {
-        config.tenant = Some(t.to_owned());
-    }
+    config.resolve_login(cli_client_id, cli_tenant, |name| std::env::var(name).ok())?;
     config.scope = cli_scope.map(str::to_owned);
 
-    let tenant = config.tenant(cli_tenant);
-    let client_id = config.client_id(cli_client_id).context(
-        "client_id not set — pass --client-id, set TEAMS_CLIENT_ID, or put it in the config file",
-    )?;
+    let tenant = config.tenant();
+    let client_id = config.client_id()?;
     let scope = config.scope();
 
     let http = oauth::http_client()?;

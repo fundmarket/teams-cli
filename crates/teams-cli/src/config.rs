@@ -62,22 +62,37 @@ impl Config {
         Ok(())
     }
 
-    pub fn tenant(&self, flag: Option<&str>) -> String {
-        resolve(
-            flag,
-            std::env::var("TEAMS_TENANT_ID").ok(),
-            self.tenant.as_deref(),
-        )
-        .unwrap_or_else(|| oauth::DEFAULT_TENANT.to_owned())
+    /// Sets the client ID and tenant to use for a login: flag, then environment, then the
+    /// saved value. `env` looks up an environment variable.
+    pub fn resolve_login(
+        &mut self,
+        client_id: Option<&str>,
+        tenant: Option<&str>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<()> {
+        let client_id = resolve(client_id, env("TEAMS_CLIENT_ID"), self.client_id.as_deref())
+            .context(
+                "client_id not set — pass --client-id, set TEAMS_CLIENT_ID, or put it in the config file",
+            )?;
+        let tenant = resolve(tenant, env("TEAMS_TENANT_ID"), self.tenant.as_deref())
+            .unwrap_or_else(|| oauth::DEFAULT_TENANT.to_owned());
+        self.client_id = Some(client_id);
+        self.tenant = Some(tenant);
+        Ok(())
     }
 
-    pub fn client_id(&self, flag: Option<&str>) -> Result<String> {
-        resolve(
-            flag,
-            std::env::var("TEAMS_CLIENT_ID").ok(),
-            self.client_id.as_deref(),
+    pub fn tenant(&self) -> String {
+        self.tenant
+            .clone()
+            .unwrap_or_else(|| oauth::DEFAULT_TENANT.to_owned())
+    }
+
+    /// The saved client ID. A refresh token only works with the client it was issued to, so
+    /// the environment is not consulted.
+    pub fn client_id(&self) -> Result<String> {
+        self.client_id.clone().context(
+            "no client ID saved in the config file — run `teams auth login` with --client-id or TEAMS_CLIENT_ID set",
         )
-        .context("client_id not set — run `teams auth login` or set TEAMS_CLIENT_ID")
     }
 
     pub fn scope(&self) -> String {
@@ -110,8 +125,8 @@ impl Config {
         let refresh = self.refresh_token.clone().context(
             "access token expired and no refresh token available — run `teams auth login`",
         )?;
-        let tenant = self.tenant(None);
-        let client_id = self.client_id(None)?;
+        let tenant = self.tenant();
+        let client_id = self.client_id()?;
         let scope = self.scope();
 
         let token = oauth::refresh_token(http, &tenant, &client_id, &refresh, &scope).await?;
@@ -263,6 +278,40 @@ mod tests {
             Some("config")
         );
         assert_eq!(resolve(None, None, None), None);
+    }
+
+    #[test]
+    fn login_saves_client_id_and_tenant_from_the_environment() {
+        let mut config = Config {
+            client_id: Some("old-client".to_owned()),
+            tenant: Some("old-tenant".to_owned()),
+            ..Config::default()
+        };
+        config
+            .resolve_login(None, None, |name| Some(format!("env:{name}")))
+            .unwrap();
+        assert_eq!(config.client_id.as_deref(), Some("env:TEAMS_CLIENT_ID"));
+        assert_eq!(config.tenant.as_deref(), Some("env:TEAMS_TENANT_ID"));
+    }
+
+    #[test]
+    fn login_saves_flags_over_the_environment() {
+        let mut config = Config::default();
+        config
+            .resolve_login(Some("client"), Some("tenant"), |_| Some("env".to_owned()))
+            .unwrap();
+        assert_eq!(config.client_id.as_deref(), Some("client"));
+        assert_eq!(config.tenant.as_deref(), Some("tenant"));
+    }
+
+    #[test]
+    fn login_requires_a_client_id_and_defaults_the_tenant() {
+        let mut config = Config::default();
+        assert!(config.resolve_login(None, None, |_| None).is_err());
+        config
+            .resolve_login(Some("client"), None, |_| None)
+            .unwrap();
+        assert_eq!(config.tenant.as_deref(), Some("common"));
     }
 
     #[cfg(unix)]
