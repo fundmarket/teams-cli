@@ -213,6 +213,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn markdown_renders_table() {
+        assert_eq!(
+            markdown_to_html("| Name | State |\n|---|---|\n| api | done |"),
+            "<table><thead><tr><th>Name</th><th>State</th></tr></thead><tbody>\n\
+             <tr><td>api</td><td>done</td></tr>\n\
+             </tbody></table>\n"
+        );
+    }
+
+    #[test]
+    fn markdown_renders_strikethrough() {
+        assert_eq!(
+            markdown_to_html("~~old~~ new"),
+            "<p><del>old</del> new</p>\n"
+        );
+    }
+
+    #[test]
+    fn markdown_renders_task_list() {
+        assert_eq!(
+            markdown_to_html("- [x] shipped\n- [ ] blocked"),
+            "<ul>\n\
+             <li><input disabled=\"\" type=\"checkbox\" checked=\"\"/>\nshipped</li>\n\
+             <li><input disabled=\"\" type=\"checkbox\"/>\nblocked</li>\n\
+             </ul>\n"
+        );
+    }
+
+    #[test]
+    fn markdown_renders_multi_line_message() {
+        assert_eq!(
+            markdown_to_html(
+                "## Status\n- thing one shipped\n- thing two **blocked** on review\n\nfirst line\nsecond line\n\nlast paragraph\n"
+            ),
+            "<h2>Status</h2>\n\
+             <ul>\n\
+             <li>thing one shipped</li>\n\
+             <li>thing two <strong>blocked</strong> on review</li>\n\
+             </ul>\n\
+             <p>first line\nsecond line</p>\n\
+             <p>last paragraph</p>\n"
+        );
+    }
+
+    #[test]
     fn parse_channel_target_splits_at_first_colon() {
         let spec = "4d1f9b2e-6c3a-4e8f-9a7b-1c2d3e4f5a6b:19:abc123@thread.tacv2";
         assert_eq!(

@@ -287,6 +287,7 @@ mod tests {
     use wiremock::MockServer;
     use wiremock::ResponseTemplate;
     use wiremock::matchers::any;
+    use wiremock::matchers::body_json;
     use wiremock::matchers::header;
     use wiremock::matchers::method;
     use wiremock::matchers::path;
@@ -593,6 +594,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn get_retries_after_service_unavailable() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(ResponseTemplate::new(503).insert_header("Retry-After", "0"))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/me"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "id": "me" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let user = mock_client(&server).me().await.unwrap();
+        assert_eq!(user.id, "me");
+    }
+
+    #[tokio::test]
     async fn get_gives_up_after_max_retries() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
@@ -604,6 +626,78 @@ mod tests {
 
         let result = mock_client(&server).me().await;
         assert!(matches!(result, Err(Error::GraphRaw { status: 429, .. })));
+    }
+
+    #[tokio::test]
+    async fn create_chat_sends_type_and_members() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chats"))
+            .and(body_json(json!({
+                "chatType": "oneOnOne",
+                "members": [
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "roles": ["owner"],
+                        "user@odata.bind": format!("{}/users('u1')", server.uri()),
+                    },
+                    {
+                        "@odata.type": "#microsoft.graph.aadUserConversationMember",
+                        "roles": ["owner"],
+                        "user@odata.bind": format!("{}/users('u2')", server.uri()),
+                    },
+                ],
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "c1" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let chat = mock_client(&server)
+            .create_chat("oneOnOne", &["u1", "u2"])
+            .await
+            .unwrap();
+        assert_eq!(chat.id, "c1");
+    }
+
+    #[tokio::test]
+    async fn send_channel_message_sends_content_and_type() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/teams/t1/channels/19:c1@thread.tacv2/messages"))
+            .and(body_json(json!({
+                "body": { "content": "<p>hi</p>", "contentType": "html" },
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "m1" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let message = mock_client(&server)
+            .send_channel_message("t1", "19:c1@thread.tacv2", "<p>hi</p>", "html")
+            .await
+            .unwrap();
+        assert_eq!(message.id, "m1");
+    }
+
+    #[tokio::test]
+    async fn send_chat_message_sends_content_and_type() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/chats/19:c1@thread.v2/messages"))
+            .and(body_json(json!({
+                "body": { "content": "a \"quoted\"\nmessage", "contentType": "text" },
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "m1" })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let message = mock_client(&server)
+            .send_chat_message("19:c1@thread.v2", "a \"quoted\"\nmessage", "text")
+            .await
+            .unwrap();
+        assert_eq!(message.id, "m1");
     }
 
     #[tokio::test]
