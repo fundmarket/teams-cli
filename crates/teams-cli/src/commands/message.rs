@@ -38,6 +38,9 @@ pub enum MessageCommand {
     /// `contentType`), `attachments` and `mentions`. Without `--all`, only the first page
     /// is returned.
     ///
+    /// With `--channel`, only the messages that start a thread are returned. Replies to them
+    /// are not included, even with `--all`.
+    ///
     /// `--chat` requires the `Chat.Read` scope. `--channel` requires
     /// `ChannelMessage.Read.All`, which needs tenant admin consent; without it the request
     /// fails with 403.

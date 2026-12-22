@@ -13,7 +13,8 @@ pub enum ChannelCommand {
     /// List channels in a team
     ///
     /// Prints a JSON array of channels with `id`, `displayName`, `description`,
-    /// `membershipType`, `webUrl` and `email`. Requires the `Channel.ReadBasic.All` scope.
+    /// `membershipType`, `webUrl` and `email`. All pages are followed. Requires the
+    /// `Channel.ReadBasic.All` scope.
     #[command(after_long_help = CHANNEL_LIST_EXAMPLES)]
     List {
         /// Team ID (GUID)
@@ -43,7 +44,7 @@ pub async fn run(command: &ChannelCommand, client: &TeamsClient) -> Result<()> {
     match command {
         ChannelCommand::List { team_id } => {
             let page = client.channels(team_id).await?;
-            print_json(&page.value)?;
+            print_json(&client.collect_pages(page).await?)?;
         }
         ChannelCommand::Get {
             team_id,

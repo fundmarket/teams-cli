@@ -66,6 +66,9 @@ pub enum ChatCommand {
     /// `createdDateTime`, `lastUpdatedDateTime` and `members`. Each member has `id`,
     /// `displayName`, `email`, `userId`, `tenantId` and `roles`. Without `--all`, only the
     /// first page is returned. Requires the `Chat.Read` scope.
+    ///
+    /// Graph returns at most 25 members when listing chats, so `members` can be incomplete.
+    /// Nothing in the output marks this.
     #[command(after_long_help = CHAT_LIST_EXAMPLES)]
     List {
         /// Filter by chat type
@@ -82,6 +85,8 @@ pub enum ChatCommand {
     ///
     /// Prints a JSON object with the same fields as `chat list`, members included. Requires
     /// the `Chat.Read` scope.
+    ///
+    /// Graph documents the limit of 25 members only for `chat list`; it may apply here too.
     Get {
         /// Chat ID
         id: String,
