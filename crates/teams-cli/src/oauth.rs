@@ -1,8 +1,8 @@
 use anyhow::Context;
 use anyhow::Result;
-use anyhow::anyhow;
 use reqwest::StatusCode;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::fmt;
 use std::time::Duration;
 
@@ -47,9 +47,61 @@ pub struct TokenResponse {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct TokenErrorResponse {
-    pub error: String,
-    pub error_description: Option<String>,
+struct ErrorResponse {
+    error: String,
+    error_description: Option<String>,
+}
+
+/// An error response from the device code or token endpoint.
+#[derive(Debug)]
+pub struct OAuthError {
+    status: StatusCode,
+    /// The OAuth error code, or `None` if the body isn't an OAuth error.
+    code: Option<String>,
+    /// The error description, or the raw body if it isn't an OAuth error.
+    description: Option<String>,
+}
+
+impl OAuthError {
+    fn new(status: StatusCode, body: &[u8]) -> Self {
+        match serde_json::from_slice::<ErrorResponse>(body) {
+            Ok(err) => Self {
+                status,
+                code: Some(err.error),
+                description: err.error_description,
+            },
+            Err(_) => Self {
+                status,
+                code: None,
+                description: Some(String::from_utf8_lossy(body).into_owned()),
+            },
+        }
+    }
+}
+
+impl fmt::Display for OAuthError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "login server returned {}", self.status.as_u16())?;
+        match &self.code {
+            Some(code) => write!(f, ": {code}")?,
+            None => write!(f, " with an unexpected body")?,
+        }
+        match &self.description {
+            Some(description) => write!(f, ": {description}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl std::error::Error for OAuthError {}
+
+async fn parse_response<T: DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    let status = response.status();
+    let bytes = response.bytes().await?;
+    if !status.is_success() {
+        return Err(OAuthError::new(status, &bytes).into());
+    }
+    serde_json::from_slice(&bytes).context("failed to parse login server response")
 }
 
 pub async fn request_device_code(
@@ -64,12 +116,7 @@ pub async fn request_device_code(
         .send()
         .await
         .context("device code request failed")?;
-    let status = response.status();
-    let bytes = response.bytes().await?;
-    if !status.is_success() {
-        return Err(token_error(status.as_u16(), &bytes));
-    }
-    serde_json::from_slice(&bytes).context("failed to parse device code response")
+    parse_response(response).await
 }
 
 pub async fn poll_for_token(
@@ -87,60 +134,26 @@ pub async fn poll_for_token(
         ])
         .send()
         .await?;
-    let status = response.status();
-    let bytes = response.bytes().await?;
-    if status.is_success() {
-        return serde_json::from_slice(&bytes).context("failed to parse token response");
-    }
-    Err(poll_error(status, &bytes))
+    parse_response(response).await
 }
 
-/// A server-side failure while polling, which may clear up before the device
-/// code expires.
-#[derive(Debug)]
-struct TransientPollError {
-    status: StatusCode,
+fn has_code(err: &anyhow::Error, code: &str) -> bool {
+    err.downcast_ref::<OAuthError>()
+        .is_some_and(|e| e.code.as_deref() == Some(code))
 }
 
-impl fmt::Display for TransientPollError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "token endpoint returned {}", self.status.as_u16())
-    }
-}
-
-impl std::error::Error for TransientPollError {}
-
-fn poll_error(status: StatusCode, bytes: &[u8]) -> anyhow::Error {
-    if status.is_server_error() {
-        return TransientPollError { status }.into();
-    }
-    match serde_json::from_slice::<TokenErrorResponse>(bytes) {
-        Ok(err) => {
-            let message = match err.error_description {
-                Some(desc) => format!("{}: {desc}", err.error),
-                None => err.error,
-            };
-            anyhow!(message).context(format!("token endpoint returned {}", status.as_u16()))
-        }
-        Err(_) => anyhow!(
-            "token endpoint returned {} with an unexpected body: {}",
-            status.as_u16(),
-            String::from_utf8_lossy(bytes)
-        ),
-    }
-}
-
+/// A server-side failure, which may clear up before the device code expires.
 pub fn is_transient(err: &anyhow::Error) -> bool {
-    err.chain().any(|e| e.is::<TransientPollError>())
+    err.downcast_ref::<OAuthError>()
+        .is_some_and(|e| e.status.is_server_error())
 }
 
 pub fn is_pending(err: &anyhow::Error) -> bool {
-    err.chain()
-        .any(|e| e.to_string().contains("authorization_pending"))
+    has_code(err, "authorization_pending")
 }
 
 pub fn is_slow_down(err: &anyhow::Error) -> bool {
-    err.chain().any(|e| e.to_string().contains("slow_down"))
+    has_code(err, "slow_down")
 }
 
 pub fn is_timeout(err: &anyhow::Error) -> bool {
@@ -194,78 +207,106 @@ pub async fn refresh_token(
         ])
         .send()
         .await?;
-    let status = response.status();
-    let bytes = response.bytes().await?;
-    if !status.is_success() {
-        return Err(token_error(status.as_u16(), &bytes));
-    }
-    serde_json::from_slice(&bytes).context("failed to parse refresh response")
+    parse_response(response).await.map_err(with_login_hint)
 }
 
-fn token_error(status: u16, bytes: &[u8]) -> anyhow::Error {
-    match serde_json::from_slice::<TokenErrorResponse>(bytes) {
-        Ok(err) => anyhow!(err.error_description.unwrap_or(err.error))
-            .context(format!("token endpoint returned {status}")),
-        Err(_) => anyhow!(
-            "token endpoint returned {status}: {}",
-            String::from_utf8_lossy(bytes)
-        ),
+/// Adds a remedy when the refresh token was rejected, which only a new login can fix.
+fn with_login_hint(err: anyhow::Error) -> anyhow::Error {
+    if has_code(&err, "invalid_grant") {
+        return err.context("the saved login is no longer valid — run `teams auth login`");
     }
+    err
 }
 
 #[cfg(test)]
 mod tests {
     use super::DEFAULT_SCOPES;
+    use super::OAuthError;
     use super::is_pending;
     use super::is_slow_down;
     use super::is_transient;
-    use super::poll_error;
     use super::with_consent_hint;
+    use super::with_login_hint;
     use anyhow::anyhow;
     use reqwest::StatusCode;
 
     const HTML: &[u8] = b"<html><body>502 Bad Gateway</body></html>";
 
+    fn error(status: StatusCode, body: &[u8]) -> anyhow::Error {
+        OAuthError::new(status, body).into()
+    }
+
     #[test]
     fn server_errors_are_transient_whatever_the_body() {
-        assert!(is_transient(&poll_error(StatusCode::BAD_GATEWAY, HTML)));
-        assert!(is_transient(&poll_error(
+        assert!(is_transient(&error(StatusCode::BAD_GATEWAY, HTML)));
+        assert!(is_transient(&error(
             StatusCode::SERVICE_UNAVAILABLE,
             br#"{"error":"temporarily_unavailable"}"#
         )));
     }
 
     #[test]
-    fn pending_and_slow_down_are_recognised() {
-        let pending = poll_error(
+    fn pending_and_slow_down_are_recognised_by_code() {
+        let pending = error(
             StatusCode::BAD_REQUEST,
             br#"{"error":"authorization_pending","error_description":"waiting"}"#,
         );
         assert!(is_pending(&pending));
         assert!(!is_transient(&pending));
-        assert!(is_slow_down(&poll_error(
+        assert!(is_slow_down(&error(
             StatusCode::BAD_REQUEST,
             br#"{"error":"slow_down"}"#
         )));
+
+        let mentioned = error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_request","error_description":"not authorization_pending or slow_down"}"#,
+        );
+        assert!(!is_pending(&mentioned));
+        assert!(!is_slow_down(&mentioned));
     }
 
     #[test]
-    fn client_errors_without_json_fail_with_the_status() {
-        let err = poll_error(StatusCode::FORBIDDEN, HTML);
+    fn client_errors_without_json_report_the_status_and_body() {
+        let err = error(StatusCode::FORBIDDEN, b"blocked");
         assert!(!is_transient(&err));
         assert!(!is_pending(&err));
-        assert!(err.to_string().contains("403"));
+        assert_eq!(
+            err.to_string(),
+            "login server returned 403 with an unexpected body: blocked"
+        );
     }
 
     #[test]
     fn client_errors_with_json_report_the_error_code() {
-        let err = poll_error(
+        let err = error(
             StatusCode::BAD_REQUEST,
             br#"{"error":"expired_token","error_description":"AADSTS70020"}"#,
         );
         assert!(!is_transient(&err));
-        assert_eq!(err.to_string(), "token endpoint returned 400");
-        assert_eq!(err.root_cause().to_string(), "expired_token: AADSTS70020");
+        assert_eq!(
+            err.to_string(),
+            "login server returned 400: expired_token: AADSTS70020"
+        );
+    }
+
+    #[test]
+    fn only_a_rejected_refresh_token_suggests_a_new_login() {
+        let rejected = with_login_hint(error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_grant","error_description":"AADSTS700082"}"#,
+        ));
+        assert!(rejected.to_string().contains("run `teams auth login`"));
+        assert!(rejected.root_cause().to_string().contains("AADSTS700082"));
+
+        let other = with_login_hint(error(
+            StatusCode::BAD_REQUEST,
+            br#"{"error":"invalid_client"}"#,
+        ));
+        assert_eq!(
+            other.to_string(),
+            "login server returned 400: invalid_client"
+        );
     }
 
     #[test]
