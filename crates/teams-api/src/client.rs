@@ -1,4 +1,5 @@
 use crate::error::Error;
+use crate::id::validate_id;
 use crate::pagination::Page;
 use crate::types::Channel;
 use crate::types::Chat;
@@ -128,14 +129,18 @@ impl TeamsClient {
     }
 
     pub async fn team(&self, id: &str) -> Result<Team, Error> {
+        validate_id("team", id)?;
         self.get(&format!("/teams/{id}")).await
     }
 
     pub async fn channels(&self, team_id: &str) -> Result<Page<Channel>, Error> {
+        validate_id("team", team_id)?;
         self.get(&format!("/teams/{team_id}/channels")).await
     }
 
     pub async fn channel(&self, team_id: &str, channel_id: &str) -> Result<Channel, Error> {
+        validate_id("team", team_id)?;
+        validate_id("channel", channel_id)?;
         self.get(&format!("/teams/{team_id}/channels/{channel_id}"))
             .await
     }
@@ -160,10 +165,14 @@ impl TeamsClient {
     }
 
     pub async fn chat(&self, id: &str) -> Result<Chat, Error> {
+        validate_id("chat", id)?;
         self.get(&format!("/chats/{id}?$expand=members")).await
     }
 
     pub async fn create_chat(&self, chat_type: &str, members: &[&str]) -> Result<Chat, Error> {
+        for id in members {
+            validate_id("user", id)?;
+        }
         let members_json: Vec<serde_json::Value> = members
             .iter()
             .map(|id| {
@@ -187,6 +196,8 @@ impl TeamsClient {
         channel_id: &str,
         top: Option<u32>,
     ) -> Result<Page<Message>, Error> {
+        validate_id("team", team_id)?;
+        validate_id("channel", channel_id)?;
         let path = match top {
             Some(n) => format!("/teams/{team_id}/channels/{channel_id}/messages?$top={n}"),
             None => format!("/teams/{team_id}/channels/{channel_id}/messages"),
@@ -199,6 +210,7 @@ impl TeamsClient {
         chat_id: &str,
         top: Option<u32>,
     ) -> Result<Page<Message>, Error> {
+        validate_id("chat", chat_id)?;
         let path = match top {
             Some(n) => format!("/chats/{chat_id}/messages?$top={n}"),
             None => format!("/chats/{chat_id}/messages"),
@@ -229,6 +241,8 @@ impl TeamsClient {
         content: &str,
         content_type: &str,
     ) -> Result<Message, Error> {
+        validate_id("team", team_id)?;
+        validate_id("channel", channel_id)?;
         let body = serde_json::json!({
             "body": { "content": content, "contentType": content_type }
         });
@@ -245,6 +259,7 @@ impl TeamsClient {
         content: &str,
         content_type: &str,
     ) -> Result<Message, Error> {
+        validate_id("chat", chat_id)?;
         let body = serde_json::json!({
             "body": { "content": content, "contentType": content_type }
         });
@@ -271,6 +286,7 @@ mod tests {
     use wiremock::Mock;
     use wiremock::MockServer;
     use wiremock::ResponseTemplate;
+    use wiremock::matchers::any;
     use wiremock::matchers::header;
     use wiremock::matchers::method;
     use wiremock::matchers::path;
@@ -323,6 +339,47 @@ mod tests {
             client.url("@example.com/me"),
             Err(Error::UntrustedUrl(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn invalid_ids_are_rejected_without_sending_a_request() {
+        fn assert_invalid<T>(result: Result<T, Error>, expected: &str) {
+            match result {
+                Err(Error::InvalidId { kind, id }) => {
+                    assert_eq!((kind, id.as_str()), (expected, "a/b"));
+                }
+                Err(error) => panic!("{expected}: {error}"),
+                Ok(_) => panic!("{expected}: accepted"),
+            }
+        }
+
+        let server = MockServer::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let client = mock_client(&server);
+        let bad = "a/b";
+
+        assert_invalid(client.team(bad).await, "team");
+        assert_invalid(client.channels(bad).await, "team");
+        assert_invalid(client.channel(bad, "c1").await, "team");
+        assert_invalid(client.channel("t1", bad).await, "channel");
+        assert_invalid(client.chat(bad).await, "chat");
+        assert_invalid(client.create_chat("group", &["u1", bad]).await, "user");
+        assert_invalid(client.channel_messages(bad, "c1", None).await, "team");
+        assert_invalid(client.channel_messages("t1", bad, None).await, "channel");
+        assert_invalid(client.chat_messages(bad, None).await, "chat");
+        assert_invalid(
+            client.send_channel_message(bad, "c1", "hi", "text").await,
+            "team",
+        );
+        assert_invalid(
+            client.send_channel_message("t1", bad, "hi", "text").await,
+            "channel",
+        );
+        assert_invalid(client.send_chat_message(bad, "hi", "text").await, "chat");
     }
 
     #[test]

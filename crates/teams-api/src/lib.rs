@@ -1,5 +1,6 @@
 pub mod client;
 pub mod error;
+mod id;
 pub mod pagination;
 pub mod types;
 

@@ -31,6 +31,11 @@ pub enum Error {
     #[error("access token is not a valid HTTP header value; run `teams auth login`")]
     InvalidAccessToken,
 
+    #[error(
+        "invalid {kind} ID {id:?}: only letters, digits and -_.~:@+=! are allowed, optionally percent-encoded except for dots"
+    )]
+    InvalidId { kind: &'static str, id: String },
+
     #[error("refusing to send the access token to {0}: origin differs from the Graph base URL")]
     UntrustedUrl(String),
 

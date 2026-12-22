@@ -18,6 +18,7 @@ The following is an overview of the contents of this workspace. Make sure to upd
 - `.github/` — `dependabot.yml` and CI `workflows/` (`run_checks.yml` runs `mise run lint`, `run_tests.yml` runs `mise run test --target` per target, builds; `on_tag_release.yml` publishes a GitHub release on `v*` tags once the checks, tests and builds pass; `on_schedule.yml` runs `mise run advisories` daily and on `workflow_dispatch`; workflows that set up mise set `MISE_DISABLE_TOOLS: "cargo:cargo-edit,nushell"` so the local-only `cargo-edit` and `nushell` aren't installed)
 - `crates/teams-api/` — typed wrapper around Microsoft Graph endpoints used by the CLI
   - `src/client.rs` — `TeamsClient` with `get<R>` / `post<B, R>` helpers and `collect_pages` (follows `@odata.nextLink`; used for `--all` and by `team list` and `channel list`); base = `https://graph.microsoft.com/v1.0`. `new` / `with_base_url` return `Result` (`Error::InvalidAccessToken` if the token isn't a valid header value). 10 s connect / 60 s request timeouts. Throttled responses are retried up to 3 times (GET: 429 and 503; POST: 429 only, since a 503 may follow an applied write), honouring a seconds-valued `Retry-After`, else exponential backoff from 1 s; each delay is capped at 30 s. Absolute URLs (e.g. `@odata.nextLink`) must share the `base_url` origin, else `Error::UntrustedUrl`
+  - `src/id.rs` — `validate_id`, called by every client method that puts an ID in a URL (or in a `users('…')` key) before sending; allows only characters that can't change the request path, also percent-encoded (`19%3a…`) except for dots, else `Error::InvalidId`
   - `src/error.rs`, `src/pagination.rs` — `Error` enum, `Page<T>` (`value` + `@odata.nextLink`)
   - `src/types/` — one module per resource: `user`, `team`, `channel`, `chat`, `member`, `message` (`message.rs` also holds the nested `ChannelIdentity`, `MessageFrom`, `Identity`, `MessageBody`, `MessageAttachment`, `MessageMention`, `MessageMentioned`, `ConversationIdentity`)
 - `crates/teams-cli/` — the `teams` binary (Clap-derived)
@@ -71,7 +72,7 @@ Each subcommand follows the same shape — see `commands/team.rs` and `types/tea
 
 1. Add the type in `crates/teams-api/src/types/{name}.rs` with field-level `#[serde(rename = "...")]` for camelCase Graph keys (do not use struct-level `rename_all`), and `#[serde(skip_serializing_if = "Option::is_none")]` on every `Option` field so output omits unset fields instead of printing `null`.
 2. Re-export it from `types/mod.rs` and `lib.rs`, alphabetically.
-3. Add the client method(s) in `crates/teams-api/src/client.rs` after the related existing methods.
+3. Add the client method(s) in `crates/teams-api/src/client.rs` after the related existing methods, calling `validate_id` on every ID argument.
 4. Add the CLI module in `crates/teams-cli/src/commands/{name}.rs` mirroring `team.rs`.
 5. Wire it into `commands/mod.rs`, `cli.rs` (import + `Command` arm), and `main.rs` (dispatch arm).
 6. Implement `is_write()` on the new subcommand enum, matching every variant explicitly (no wildcard arms, so new variants must be classified), and delegate to it from `Command::is_write` in `cli.rs`.
