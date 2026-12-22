@@ -138,7 +138,14 @@ impl Config {
             .expect("access token set after refresh"))
     }
 
-    pub fn apply_token(&mut self, token: &oauth::TokenResponse) {
+    /// Replaces all stored tokens. A login without `offline_access` returns no refresh token,
+    /// and one from an earlier login may belong to a different client.
+    pub fn apply_login(&mut self, token: &oauth::TokenResponse) {
+        self.clear_tokens();
+        self.apply_token(token);
+    }
+
+    fn apply_token(&mut self, token: &oauth::TokenResponse) {
         self.access_token = Some(token.access_token.clone());
         if let Some(rt) = &token.refresh_token {
             self.refresh_token = Some(rt.clone());
@@ -253,6 +260,25 @@ mod tests {
         });
         assert_eq!(config.scope.as_deref(), Some("User.Read offline_access"));
         assert_eq!(config.granted_scope.as_deref(), Some("User.Read"));
+    }
+
+    #[test]
+    fn only_a_login_drops_the_previous_refresh_token() {
+        let token = oauth::TokenResponse {
+            access_token: "new".to_owned(),
+            refresh_token: None,
+            expires_in: 3600,
+            scope: None,
+        };
+        let mut config = Config {
+            refresh_token: Some("old".to_owned()),
+            ..Config::default()
+        };
+        config.apply_token(&token);
+        assert_eq!(config.refresh_token.as_deref(), Some("old"));
+        config.apply_login(&token);
+        assert_eq!(config.refresh_token, None);
+        assert_eq!(config.access_token.as_deref(), Some("new"));
     }
 
     #[test]

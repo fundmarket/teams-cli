@@ -108,7 +108,7 @@ async fn login(
         }
     };
 
-    config.apply_token(&token);
+    config.apply_login(&token);
     config.save()?;
 
     let client = TeamsClient::new(&token.access_token)?;
